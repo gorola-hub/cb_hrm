@@ -1,11 +1,28 @@
 import { NextResponse } from 'next/server';
 
-const ALLOWED_ORIGINS = [
+const DEFAULT_ALLOWED_ORIGINS = [
   'http://localhost:3000',
   'http://localhost:3001',
   'http://127.0.0.1:3000',
   'http://127.0.0.1:3001',
 ];
+
+function getAllowedOrigins(): string[] {
+  const origins = new Set(DEFAULT_ALLOWED_ORIGINS);
+  for (const rawUrl of [
+    process.env.CRM_BASE_URL,
+    process.env.NEXT_PUBLIC_CRM_URL,
+    process.env.NEXTAUTH_URL,
+  ]) {
+    if (!rawUrl) continue;
+    try {
+      origins.add(new URL(rawUrl).origin);
+    } catch {
+      // Ignore malformed env URL
+    }
+  }
+  return Array.from(origins);
+}
 
 export function getSafeRedirectUrl(targetUrl: string | null, defaultPath: string, requestOrigin: string): URL {
   if (!targetUrl) return new URL(defaultPath, requestOrigin);
@@ -17,7 +34,7 @@ export function getSafeRedirectUrl(targetUrl: string | null, defaultPath: string
     }
 
     const parsed = new URL(targetUrl);
-    if (ALLOWED_ORIGINS.includes(parsed.origin)) {
+    if (getAllowedOrigins().includes(parsed.origin)) {
       return parsed;
     }
   } catch {

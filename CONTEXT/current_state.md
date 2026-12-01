@@ -22,7 +22,7 @@ All phase execution adheres to the **TDD Phase Format** specified in [TDD_INSTRU
 | **Phase 8** | Admin Attendance Command Center & Regularization | **[x] COMPLETED** | `src/repository/adminAttendance.repository.ts`, `src/service/adminAttendance.service.ts`, `src/app/api/admin/attendance/`, `src/components/admin/LiveRosterTable.tsx`, `src/components/admin/AttendanceEditModal.tsx`, `src/app/(admin)/admin/attendance/page.tsx` |
 | **Phase 9** | Shift Master & Employee Shift Assignment | **[x] COMPLETED** | `src/repository/shift.repository.ts`, `src/service/shift.service.ts`, `src/app/api/admin/shifts/`, `src/app/api/admin/shift-assignments/`, `src/components/admin/ShiftMasterManager.tsx`, `src/components/admin/ShiftAssignmentModal.tsx`, `src/app/(admin)/admin/shifts/page.tsx` |
 | **Phase 9.5** | Monthly Paid Leave Accrual, 3-Month Probation Cutoff, Admin Carry-Forward Edit & Cross-Repo Docs | **[x] COMPLETED** | `prisma/schema.prisma`, `prisma/seed.ts`, `src/lib/dateUtils.ts`, `src/service/leaveBalance.service.ts`, `src/service/leave.service.ts`, `src/components/leaves/` |
-| **Phase 10** | Production Deployment (Railway) & CI/CD Pipeline | **[ ] PENDING** | `.github/workflows/deploy-railway.yml`, Railway configuration, health check monitoring |
+| **Phase 10** | Production Deployment (Railway) & CI/CD Pipeline | **[x] COMPLETED** | `.github/workflows/deploy-railway.yml`, `scripts/bootstrap-ci-crm-tables.mjs`, `README.md`, `CONTEXT/deployment_guide.md`, `src/app/api/health/route.ts`, `src/app/api/auth/slo/route.ts` |
 
 ---
 
@@ -964,14 +964,55 @@ Leave balances, monthly Paid Leave accrual, cross-year splits, and Admin carry-f
 
 ---
 
-## 13. High-Level Phase Specifications (Phase 10)
+## 13. Phase 10: Production Deployment (Railway) & CI/CD Pipeline (Full TDD Format)
 
-### Phase 10: Production Deployment (Railway) & CI/CD Pipeline
-- **Goal:** Provision HRM as a dedicated Web Service inside the Capital Bridge Railway project and configure GitHub Actions CI/CD.
-- **Target Files:** `.github/workflows/deploy-railway.yml`, `README.md`, Railway service variables.
-- **Key Milestones:**
-  - Configure GitHub Actions pipeline: lint, typecheck, migrations, and test pass before deployment.
-  - Target Railway CLI specifically to `--service "cb_hrm"`.
-  - Configure Railway private network DNS for zero-latency database communication.
-  - Map custom production domain `hrm.capitalbridgelogistics.com`.
+#### Root Cause
+Capital Bridge HRM is feature-complete locally (Phases 0–9.5), but lacks an automated GitHub Actions CI/CD pipeline (`.github/workflows/deploy-railway.yml`) and production-hardened runtime behavior before deploying alongside `cb_crm` in the existing Railway project:
+1. A fresh PostgreSQL 16 container in GitHub Actions CI does not contain CRM-owned reference tables (`roles`, `designations`, `users`, `permissions`, `role_permissions`), which `hrm_*` foreign keys (`REFERENCES "users"("id")`), `prisma/seed.ts`, and integration tests require.
+2. `prisma/seed.ts` currently inserts local development accounts (`admin@`, `broker@`) unconditionally, which must be skipped when `NODE_ENV === 'production'` to preserve `NFR-REL-001` (zero mutation of CRM `users` in production).
+3. `GET /api/health` currently returns static JSON without verifying PostgreSQL connectivity (`SELECT 1`), `GET /api/auth/slo` only whitelists localhost origins instead of `CRM_BASE_URL` / `NEXT_PUBLIC_CRM_URL` / `NEXTAUTH_URL`, and `package.json`'s `"start"` script pins `-p 3001` instead of honoring Railway's `$PORT` (`next start -p ${PORT:-3001}`).
+4. GitHub Actions CI must execute individual verification steps (matching `cb_crm`'s pipeline rather than bundling into `ci:quality`), including `npm run db:verify-migrations`, before deploying strictly to `--service "cb_hrm"`.
+
+#### Target Files
+- `.github/workflows/deploy-railway.yml` — Individual CI steps (`lint`, `typecheck`, `db:verify-migrations`, CI DB bootstrap + `prisma generate` + `prisma migrate deploy` + `db:seed`, `test:run`, `build`) + `deploy-to-railway` (`npx @railway/cli@latest up --ci --service "cb_hrm"`)
+- `scripts/bootstrap-ci-crm-tables.mjs` — Idempotent CI-only bootstrap creating minimal read-only CRM reference tables (`roles`, `designations`, `users`, `permissions`, `role_permissions`) if absent in an ephemeral CI database
+- `src/app/api/health/route.ts` — Database-backed healthcheck (`SELECT 1`) returning `200` (`status: 'healthy'`, `database: 'connected'`) or `500` (`status: 'unhealthy'`, `database: 'disconnected'`)
+- `src/app/api/auth/slo/route.ts` — Dynamic `ALLOWED_ORIGINS` including configured `CRM_BASE_URL`, `NEXT_PUBLIC_CRM_URL`, and `NEXTAUTH_URL` production origins alongside localhost
+- `prisma/seed.ts` — Guard development user/role fallback creation behind `NODE_ENV !== 'production'`
+- `package.json` — Bind `"start"` to `${PORT:-3001}` for Railway `$PORT` compatibility while keeping local `3001` default
+- `README.md` & `CONTEXT/deployment_guide.md` — Synced production deployment docs (`Postgres` Railway service variable `${{Postgres.DATABASE_URL}}`, `npm run db:verify-migrations`, `npx prisma migrate deploy && npm run start`)
+- `src/tests/health.test.ts`, `src/tests/singleSignOut.test.ts`, `src/tests/phase10Pipeline.test.ts` — RED $\rightarrow$ GREEN tests covering DB healthcheck, production SLO origins, CI bootstrap script safety, production seed guard, and `.github/workflows/deploy-railway.yml` structure
+
+---
+
+### Phase 10 Checklist
+
+#### Step 10.1: RED State Test Creation (`src/tests/health.test.ts`, `src/tests/singleSignOut.test.ts`, `src/tests/phase10Pipeline.test.ts`)
+- [x] Update `src/tests/health.test.ts` asserting `GET /api/health` verifies database connectivity (`database: 'connected'`) and returns `500` with `status: 'unhealthy'` and `database: 'disconnected'` when the DB query fails.
+- [x] Update `src/tests/singleSignOut.test.ts` asserting `getSafeRedirectUrl` allows production origins configured via `CRM_BASE_URL` / `NEXTAUTH_URL` (e.g., `https://crm.capitalbridgelogistics.com/api/auth/slo`) while continuing to block untrusted external origins.
+- [x] Create `src/tests/phase10Pipeline.test.ts` asserting:
+  - `scripts/bootstrap-ci-crm-tables.mjs` exports SQL/bootstrap logic that creates only CRM reference tables (`roles`, `designations`, `users`, `permissions`, `role_permissions`) with `CREATE TABLE IF NOT EXISTS`, contains zero `DROP`/`ALTER`/`TRUNCATE` or `hrm_*` mutations, and cleanly skips when `users` already exists.
+  - `prisma/seed.ts` guards fallback role/dev-user inserts with `NODE_ENV !== 'production'`.
+  - `.github/workflows/deploy-railway.yml` exists, runs individual CI steps (`npm run lint`, `npm run typecheck`, `npm run db:verify-migrations`, `npx prisma generate`, `node scripts/bootstrap-ci-crm-tables.mjs`, `npx prisma migrate deploy`, `npm run db:seed`, `npm run test:run`, `npm run build`) without invoking `npm run ci:quality`, and deploys exclusively via `npx @railway/cli@latest up --ci --service "cb_hrm"`.
+  - `package.json` `"start"` script supports `$PORT` fallback to `3001` (`${PORT:-3001}`).
+- [x] Run `npm run test:run src/tests/health.test.ts src/tests/singleSignOut.test.ts src/tests/phase10Pipeline.test.ts` $\rightarrow$ **CONFIRM RED**.
+
+#### Step 10.2: Production Hardening & CI Bootstrap Implementation & GREEN State
+- [x] Update `src/app/api/health/route.ts` to execute `await prisma.$queryRaw\`SELECT 1\`` and return `200` (`database: 'connected'`) or `500` (`database: 'disconnected'`).
+- [x] Update `src/app/api/auth/slo/route.ts` to resolve `ALLOWED_ORIGINS` dynamically from localhost + `CRM_BASE_URL`, `NEXT_PUBLIC_CRM_URL`, and `NEXTAUTH_URL`.
+- [x] Create `scripts/bootstrap-ci-crm-tables.mjs` for ephemeral CI PostgreSQL containers (no-op if `users` already exists).
+- [x] Guard dev role/user creation in `prisma/seed.ts` with `process.env.NODE_ENV !== 'production'`.
+- [x] Update `package.json` `"start"` script to `"next start -p ${PORT:-3001}"`.
+- [x] Create `.github/workflows/deploy-railway.yml` with individual CI steps matching `cb_crm`'s workflow structure and targeted Railway deployment (`--service "cb_hrm"`).
+- [x] Re-run `npm run test:run src/tests/health.test.ts src/tests/singleSignOut.test.ts src/tests/phase10Pipeline.test.ts` $\rightarrow$ **CONFIRM GREEN**.
+
+#### Step 10.3: Documentation Sync (`README.md`, `CONTEXT/deployment_guide.md`)
+- [x] Create `README.md` with project overview, local development (`3001`), scripts, and Railway deployment summary.
+- [x] Update `CONTEXT/deployment_guide.md` so the Railway Postgres variable references `${{Postgres.DATABASE_URL}}`, Start Command uses `npx prisma migrate deploy && npm run start`, and the documented GitHub Actions YAML matches `.github/workflows/deploy-railway.yml` (including `npm run db:verify-migrations` and `scripts/bootstrap-ci-crm-tables.mjs`).
+
+#### Step 10.4: Full Regression & Quality Verification
+- [x] Run every individual CI quality check (`npm run lint`, `npm run typecheck`, `npm run db:verify-migrations`, `npm run test:run`, `npm run build`) and confirm 100% pass rate with zero errors or warnings.
+
+#### Phase 10 Verification Chain
+Developer pushes to `main` $\rightarrow$ GitHub Actions spins up clean PostgreSQL 16 service $\rightarrow$ Runs individual steps: `npm ci`, `npm run lint`, `npm run typecheck`, `npm run db:verify-migrations`, `npx prisma generate`, `node scripts/bootstrap-ci-crm-tables.mjs`, `npx prisma migrate deploy`, `npm run db:seed`, `npm run test:run`, and `npm run build` $\rightarrow$ All checks pass $\rightarrow$ `deploy-to-railway` runs `npx @railway/cli@latest up --ci --service "cb_hrm"` without touching `cb_crm` $\rightarrow$ Railway boots `cb_hrm` on `$PORT`, runs `npx prisma migrate deploy && npm run start`, and verifies `GET /api/health` returns `200` with `{"status":"healthy","service":"cb_hrm","database":"connected"}` $\rightarrow$ ✅ Phase 10 Complete.
 

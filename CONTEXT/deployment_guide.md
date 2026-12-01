@@ -14,7 +14,7 @@ Capital Bridge runs both web applications inside a **single unified Railway Proj
 |                                                                                         |
 |  +-----------------------------------------------------------------------------------+  |
 |  |                 Shared Managed PostgreSQL Database Service                        |  |
-|  |                           Service Name: cb_crm_db                                 |  |
+|  |                            Service Name: Postgres                                 |  |
 |  +-----------------------------------------------------------------------------------+  |
 |          ^                                                   ^                          |
 |          | (Railway Private Network)                         | (Railway Private Network)|
@@ -41,7 +41,7 @@ Follow these steps in the Railway Console ([https://railway.app](https://railway
 
 ### Step 1: Open the Existing Railway Project
 1. Log into Railway.
-2. Select the existing **Capital Bridge** project (which already houses `cb_crm` and `cb_crm_db`).
+2. Select the existing **Capital Bridge** project (which already houses `cb_crm` and `Postgres`).
 
 ### Step 2: Create a New Empty Service for HRM
 1. Click **+ New** button $\rightarrow$ Select **Empty Service**.
@@ -57,21 +57,21 @@ In the `cb_hrm` service $\rightarrow$ Navigate to **Variables** $\rightarrow$ Ad
 
 | Variable Name | Value / Source | Synchronization Requirement | Description |
 |---|---|---|---|
-| `DATABASE_URL` | `${{cb_crm_db.DATABASE_URL}}` (or private connection string) | **MUST BE IDENTICAL** to `cb_crm` | Internal Railway private connection to shared DB |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` (private Railway reference) | **MUST BE IDENTICAL** to `cb_crm` | Internal Railway private connection to shared DB |
 | `SHARED_SSO_SECRET`| 32+ character HMAC-SHA256 secret string | **MUST BE IDENTICAL** to `cb_crm` | Shared secret for HMAC-SHA256 SSO bridge |
 | `CRM_BASE_URL` | `https://crm.capitalbridgelogistics.com` | Points to `cb_crm` | CRM service URL for SSO tokens and SLO redirects |
 | `NEXT_PUBLIC_CRM_URL` | `https://crm.capitalbridgelogistics.com` | Points to `cb_crm` | Public client URL for Open CRM navbar button & logout |
 | `NEXTAUTH_URL` | `https://hrm.capitalbridgelogistics.com` | Independent to HRM | Production canonical URL for NextAuth |
 | `NEXTAUTH_SECRET` | 32+ character random secret string | Independent to HRM | Encryption key for HRM session cookies |
 | `NODE_ENV` | `production` | Standard | Production environment flag |
-| `PORT` | `3001` (or Railway default `$PORT`) | Standard | Web server port |
+| `PORT` | `3001` | Standard | Web server port (matches Custom Domain target port `3001`) |
 
 ---
 
 ### Cross-Service Shared Variables Contract
 
 1. **`DATABASE_URL` (Exact Match Required):**
-   - Both `cb_crm` and `cb_hrm` connect to the exact same PostgreSQL database instance (`cb_crm_db`).
+   - Both `cb_crm` and `cb_hrm` connect to the exact same PostgreSQL database instance (`Postgres`).
    - HRM authenticates users against the `users` table created and seeded by CRM. If the database strings do not point to the exact same database, users will not be found.
 
 2. **`SHARED_SSO_SECRET` (Exact Match Required):**
@@ -96,15 +96,17 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 In the `cb_hrm` service $\rightarrow$ **Settings** tab, configure:
 - **Builder**: `Railpack`
 - **Build Command**: `npx prisma generate && npm run build`
-- **Start Command**: `npm run start`
+- **Start Command**: `npx prisma migrate deploy && npm run start`
 - **Healthcheck Path**: `/api/health`
 - **Restart Policy**: `On Failure` (Max Retries: `10`)
 
+> 💡 **One-Time Production Seed:** After the first deployment creates the `hrm_*` tables, run `railway run --service cb_hrm npm run db:seed` (with `NODE_ENV=production`) to populate the 6 master shifts (`SHIFT_1700`–`SHIFT_1930`), the `PAID` leave type, and baseline current Financial Year balances without creating dev users.
+
 ### Step 6: Configure Custom Domain
-1. In `cb_hrm` service $\rightarrow$ **Settings** $\rightarrow$ **Networking** $\rightarrow$ **Custom Domain**.
-2. Enter: `hrm.capitalbridgelogistics.com`.
-3. Railway provides a CNAME record (e.g., `xxx.up.railway.app`).
-4. In your DNS provider (Cloudflare / GoDaddy), add the CNAME record for `hrm` pointing to the Railway target.
+1. In `cb_hrm` service $\rightarrow$ **Settings** $\rightarrow$ **Networking** $\rightarrow$ **+ Custom Domain**.
+2. Enter: `hrm.capitalbridgelogistics.com` and set the listening port to `3001`.
+3. Railway provides both a **CNAME** record (e.g., `xxx.up.railway.app`) and a **TXT** domain-verification record.
+4. In your DNS provider (Cloudflare / GoDaddy), add **both** the CNAME record and the TXT record so Railway can route traffic and issue the SSL certificate.
 
 ---
 
@@ -133,7 +135,7 @@ on:
 
 jobs:
   ci-check:
-    name: Continuous Integration (Lint, Typecheck, Test, Build)
+    name: Continuous Integration (Lint, Typecheck, Migrations, Test, Build)
     runs-on: ubuntu-latest
 
     services:
@@ -170,11 +172,15 @@ jobs:
       - name: Run TypeScript Type Checker
         run: npm run typecheck
 
-      - name: Generate Prisma Client & Run Test Migrations
+      - name: Verify HRM Migration Isolation
+        run: npm run db:verify-migrations
+
+      - name: Generate Prisma Client, Bootstrap CI DB & Run Migrations
         env:
           DATABASE_URL: "postgresql://cb_user:cb_password@localhost:5432/cb_crm_test"
         run: |
           npx prisma generate
+          node scripts/bootstrap-ci-crm-tables.mjs
           npx prisma migrate deploy
           npm run db:seed
 
@@ -184,6 +190,8 @@ jobs:
           NEXTAUTH_SECRET: "test-secret-key-at-least-32-characters-long"
           NEXTAUTH_URL: "http://localhost:3001"
           SHARED_SSO_SECRET: "test-sso-secret-at-least-32-characters-long"
+          CRM_BASE_URL: "http://localhost:3000"
+          NEXT_PUBLIC_CRM_URL: "http://localhost:3000"
         run: npm run test:run
 
       - name: Verify Next.js Production Build
@@ -192,6 +200,8 @@ jobs:
           NEXTAUTH_SECRET: "test-secret-key-at-least-32-characters-long"
           NEXTAUTH_URL: "http://localhost:3001"
           SHARED_SSO_SECRET: "test-sso-secret-at-least-32-characters-long"
+          CRM_BASE_URL: "http://localhost:3000"
+          NEXT_PUBLIC_CRM_URL: "http://localhost:3000"
         run: npm run build
 
   deploy-to-railway:
@@ -218,7 +228,7 @@ jobs:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |
           if [ -z "$RAILWAY_TOKEN" ]; then
-            echo "RAILWAY_TOKEN is not set. Skipping deployment."
+            echo "RAILWAY_TOKEN is not set. Skipping deploy."
             exit 0
           fi
           echo "Deploying CB HRM to Railway..."
@@ -242,6 +252,7 @@ Once GitHub Actions reports green:
    {
      "status": "healthy",
      "service": "cb_hrm",
+     "database": "connected",
      "timestamp": "2026-11-24T..."
    }
    ```

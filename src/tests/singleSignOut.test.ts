@@ -59,5 +59,29 @@ describe('HRM Single Sign-Out (SLO) Route Handler & Edge Cases', () => {
     const safeUrl = getSafeRedirectUrl('//evil.com/phish', '/login', origin);
     expect(safeUrl.href).toBe(`${origin}/login`);
   });
+
+  it('allows configured production CRM_BASE_URL origin for callbackUrl while blocking untrusted domains', async () => {
+    const prevCrmBaseUrl = process.env.CRM_BASE_URL;
+    const prevPublicCrmUrl = process.env.NEXT_PUBLIC_CRM_URL;
+    process.env.CRM_BASE_URL = 'https://crm.capitalbridgelogistics.com';
+    process.env.NEXT_PUBLIC_CRM_URL = 'https://crm.capitalbridgelogistics.com';
+
+    try {
+      const prodTarget = 'https://crm.capitalbridgelogistics.com/api/auth/slo';
+      const req = new Request(`${origin}/api/auth/slo?callbackUrl=${encodeURIComponent(prodTarget)}`);
+      const res = await GET(req);
+
+      expect(res.status).toBe(307);
+      expect(res.headers.get('location')).toBe(prodTarget);
+
+      const evilUrl = getSafeRedirectUrl('https://attacker.example.com/api/auth/slo', '/login', origin);
+      expect(evilUrl.href).toBe(`${origin}/login`);
+    } finally {
+      if (prevCrmBaseUrl === undefined) delete process.env.CRM_BASE_URL;
+      else process.env.CRM_BASE_URL = prevCrmBaseUrl;
+      if (prevPublicCrmUrl === undefined) delete process.env.NEXT_PUBLIC_CRM_URL;
+      else process.env.NEXT_PUBLIC_CRM_URL = prevPublicCrmUrl;
+    }
+  });
 });
 
