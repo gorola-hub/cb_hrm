@@ -32,6 +32,7 @@ describe('Phase 10 — Production Hardening & GitHub Actions CI/CD Pipeline', ()
     const joinedSql = mod.CI_CRM_TABLES_DDL.join('\n');
     expect(joinedSql).not.toMatch(/\b(DROP\s+(?:TABLE|INDEX|TYPE)|TRUNCATE|DELETE\s+FROM)\b/i);
     expect(joinedSql).not.toMatch(/\bhrm_/i);
+    expect(joinedSql).toContain('CREATE TABLE IF NOT EXISTS "_prisma_migrations"');
     expect(joinedSql).toContain('CREATE TABLE IF NOT EXISTS "roles"');
     expect(joinedSql).toContain('CREATE TABLE IF NOT EXISTS "designations"');
     expect(joinedSql).toContain('CREATE TABLE IF NOT EXISTS "users"');
