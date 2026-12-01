@@ -83,5 +83,30 @@ describe('HRM Single Sign-Out (SLO) Route Handler & Edge Cases', () => {
       else process.env.NEXT_PUBLIC_CRM_URL = prevPublicCrmUrl;
     }
   });
+
+  it('uses public x-forwarded-host / NEXTAUTH_URL origin behind Railway reverse proxy instead of localhost:3001', async () => {
+    const req = new Request('http://localhost:3001/api/auth/slo', {
+      headers: {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'hrm.capitalbridgelogistics.com',
+      },
+    });
+    const res = await GET(req);
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get('location')).toBe('https://hrm.capitalbridgelogistics.com/login');
+
+    const prevNextAuthUrl = process.env.NEXTAUTH_URL;
+    process.env.NEXTAUTH_URL = 'https://hrm.capitalbridgelogistics.com';
+    try {
+      const reqWithoutProxyHeaders = new Request('http://localhost:3001/api/auth/slo');
+      const resFallback = await GET(reqWithoutProxyHeaders);
+      expect(resFallback.status).toBe(307);
+      expect(resFallback.headers.get('location')).toBe('https://hrm.capitalbridgelogistics.com/login');
+    } finally {
+      if (prevNextAuthUrl === undefined) delete process.env.NEXTAUTH_URL;
+      else process.env.NEXTAUTH_URL = prevNextAuthUrl;
+    }
+  });
 });
 

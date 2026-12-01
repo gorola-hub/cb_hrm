@@ -44,12 +44,44 @@ export function getSafeRedirectUrl(targetUrl: string | null, defaultPath: string
   return new URL(defaultPath, requestOrigin);
 }
 
+function getPublicOrigin(request: Request, reqUrl: URL): string {
+  const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+
+  if (forwardedHost) {
+    try {
+      return new URL(`${forwardedProto || 'https'}://${forwardedHost}`).origin;
+    } catch {
+      // Fall through to NEXTAUTH_URL / reqUrl
+    }
+  }
+
+  if (
+    (reqUrl.hostname === 'localhost' || reqUrl.hostname === '127.0.0.1' || reqUrl.hostname === '0.0.0.0') &&
+    process.env.NEXTAUTH_URL
+  ) {
+    try {
+      return new URL(process.env.NEXTAUTH_URL).origin;
+    } catch {
+      // Fall through to reqUrl.origin
+    }
+  }
+
+  return reqUrl.origin;
+}
+
 export async function GET(request: Request) {
   const reqUrl = new URL(request.url);
+  const publicOrigin = getPublicOrigin(request, reqUrl);
   const targetCallback = reqUrl.searchParams.get('callbackUrl');
-  const redirectUrl = getSafeRedirectUrl(targetCallback, '/login', reqUrl.origin);
+  const redirectUrl = getSafeRedirectUrl(targetCallback, '/login', publicOrigin);
 
   const response = NextResponse.redirect(redirectUrl);
+  const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  const isSecure =
+    process.env.NODE_ENV === 'production' ||
+    forwardedProto === 'https' ||
+    reqUrl.protocol === 'https:';
 
   const cookiesToClear = [
     'cb_hrm.session-token',
@@ -70,7 +102,7 @@ export async function GET(request: Request) {
       expires: new Date(0),
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: isSecure,
     });
   }
 
