@@ -117,11 +117,11 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
 - **3-Month Probation & 15th-of-Month Cutoff (`users.dateOfJoining` in IST):**
   - If `dateOfJoining` is on or before the **15th** of a month (`day <= 15`), the joining month counts as Month 1 of the 3-month waiting period; accrual begins on the 1st of **`joiningMonth + 3`** (e.g., joined Nov 1–15 → wait Nov, Dec, Jan → `+1` starts **Feb 1**).
   - If `dateOfJoining` is after the **15th** (`day > 15`), the joining month does not count; accrual begins on the 1st of **`joiningMonth + 4`** (e.g., joined Nov 16–30 → wait Dec, Jan, Feb → `+1` starts **Mar 1**).
-  - Employees receive **`+1` Paid Leave on the 1st of each eligible month** in IST (max `12` accrued days per calendar year), plus any `carriedForwardDays` (if enabled) and manual Admin `adjustedDays` (+/-).
+  - Employees receive **`+1` Paid Leave on the 1st of each eligible month** in IST within the **Financial Year (`April 1 – March 31`, stored as starting year `2026` = `FY 2026–27`)**, max `12` accrued days per Financial Year, plus any `carriedForwardDays` (if enabled) and manual Admin `adjustedDays` (+/-).
   - If `dateOfJoining` is `null` in CRM, earned Paid Leave defaults to `0` and `/leaves` shows a warning prompting the employee to contact an Administrator.
 - **Leave-Month Balance Check & Immediate Deduction:**
-  - `/leaves` displays earned Paid Leave accrued up to the current IST month.
-  - Submitting and approving Paid Leave requests evaluates accrued Paid Leave up to the requested leave's `endDate` month for each calendar year segment (e.g., on Nov 28 with 2 accrued days so far, a `Nov 29 – Dec 1` 3-day request succeeds against December's 3-day cumulative accrual), immediately deducting from available/used balance (`LV_INSUFFICIENT_BALANCE` if insufficient; cancelling a `PENDING` request restores availability). Unpaid (`isPaid = false`) leave types, if created by Admin, bypass balance ceilings.
+  - `/leaves` displays earned Paid Leave accrued up to the current IST Financial Year month (`1=Apr ... 12=Mar`).
+  - Submitting and approving Paid Leave requests evaluates accrued Paid Leave up to the requested leave's `endDate` Financial Year month for each Financial Year segment (`Apr 1 – Mar 31`; e.g., on Nov 28 with 2 accrued days so far, a `Nov 29 – Dec 1` 3-day request succeeds against December's cumulative accrual, while `Mar 30 – Apr 2` splits across two consecutive Financial Years), immediately deducting from available/used balance (`LV_INSUFFICIENT_BALANCE` if insufficient; cancelling a `PENDING` request restores availability). Unpaid (`isPaid = false`) leave types, if created by Admin, bypass balance ceilings.
 - Overlapping active (`PENDING` or `APPROVED`) leave applications for the same date range are rejected (`LV_OVERLAPPING_REQUEST`).
 
 #### Rule BR-LV-002: Automatic Attendance Updating on Approval

@@ -227,4 +227,24 @@ Upfront annual entitlements provisioned at the start of the year (`CASUAL 12`, `
 - Eliminates unearned upfront annual leave consumption for recent hires and aligns leave tracking strictly with CRM's single source of truth for employee onboarding dates.
 - Avoids any schema duplication or destructive migration across the shared `cb_crm` PostgreSQL database.
 
+---
+
+### Decision 12: Financial Year Leave Cycle (`April 1 – March 31`) Using Starting-Year Integer Key
+
+**Date:** 2026-12-01  
+**Status:** Accepted (Updates Decision 11 Year Boundary)
+
+#### Context
+Paid Leave accrual, leave deduction bucketing, and year-end carry-forward rollover originally used calendar year (`January 1 – December 31`). Capital Bridge operates its annual leave cycle on an **April 1 – March 31 Financial Year** (e.g., `FY 2026–27` spans `2026-04-01` through `2027-03-31`). Shifting `hrm_leave_balances.year` to a string or altering table keys would require a migration and break numeric year rollovers.
+
+#### Decision
+1. **Zero-Migration FY Integer Mapping (`fyStartYear`):** Keep `hrm_leave_balances.year Int` unchanged, storing the **Financial Year's starting calendar year** (`2026` = `FY 2026–27` covering `2026-04-01` to `2027-03-31`; `2027` = `FY 2027–28` covering `2027-04-01` to `2028-03-31`).
+2. **IST Financial Year Helpers (`src/lib/dateUtils.ts`):** Add `getISTFinancialYear`, `getISTFinancialYearMonth` (`1=Apr ... 9=Dec, 10=Jan, 11=Feb, 12=Mar`), `getFinancialYearForCalendarMonth`, `getFinancialYearDateRange`, and `formatFinancialYearLabel` (`FY YYYY–YY`), and iterate `calculateMonthlyAccruedPaidLeaves` over the 12 ordered Financial Year months (`Apr..Mar`).
+3. **FY Request & Rollover Boundaries:** Query active leave requests (`findActiveUserLeaveRequestsForYear`) across `${fyStartYear}-04-01 .. ${fyStartYear + 1}-03-31`, bucket multi-day spans in `enumerateWeekdayDetailsByYear` by Financial Year (`Mar 30 – Apr 2` splits between `FY 2026–27` and `FY 2027–28`), and default API routes, `prisma/seed.ts`, and `AdminLeaveBalancesManager` (`FY 2026–27 → FY 2027–28`) to the current IST Financial Year.
+
+#### Rationale
+- Matches company HR/accounting policy (`Apr–Mar`) cleanly with zero Prisma schema changes or migrations.
+- Prevents recent Q4 hires (e.g., joined Nov 15 → eligible Feb 1) from losing Feb–Mar accrual capacity at Dec 31 inside their active Financial Year.
+
+
 

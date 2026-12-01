@@ -199,8 +199,13 @@ async function main() {
     }
   }
 
-  // 5. Ensure baseline current-year leave balances for active users without overwriting custom quotas
-  const currentYear = new Date().getUTCFullYear();
+  // 5. Ensure baseline current Financial Year (Apr-Mar in IST) leave balances for active users without overwriting custom quotas
+  const istToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+    new Date()
+  );
+  const istCalYear = parseInt(istToday.slice(0, 4), 10);
+  const istCalMonth = parseInt(istToday.slice(5, 7), 10);
+  const currentYear = istCalMonth >= 4 ? istCalYear : istCalYear - 1;
   const activeUsers = await prisma.user.findMany({ where: { isActive: true }, select: { id: true } });
   for (const u of activeUsers) {
     for (const lt of seededLeaveTypes) {

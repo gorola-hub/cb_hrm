@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { getFinancialYearDateRange } from '@/lib/dateUtils';
 import { LeaveStatus } from '@prisma/client';
 
 const leaveInclude = {
@@ -56,17 +57,16 @@ export async function findOverlappingLeaves(userId: string, startDate: string, e
   });
 }
 
-export async function findActiveUserLeaveRequestsForYear(userId: string, year: number) {
-  const yearStart = `${year}-01-01`;
-  const yearEnd = `${year}-12-31`;
+export async function findActiveUserLeaveRequestsForYear(userId: string, fyStartYear: number) {
+  const { startDate: fyStart, endDate: fyEnd } = getFinancialYearDateRange(fyStartYear);
   return prisma.leaveRequest.findMany({
     where: {
       userId,
       status: {
         in: ['PENDING', 'APPROVED'],
       },
-      startDate: { lte: yearEnd },
-      endDate: { gte: yearStart },
+      startDate: { lte: fyEnd },
+      endDate: { gte: fyStart },
     },
     select: {
       id: true,

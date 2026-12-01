@@ -465,6 +465,7 @@ describe('Phase 7.5 Leave Management & Dynamic Config UI Components', () => {
       });
 
       expect(screen.getByText(/only leave types with/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /FY 2026–27 → FY 2027–28/i })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: /run carry-forward rollover/i }));
 
@@ -474,6 +475,33 @@ describe('Phase 7.5 Leave Management & Dynamic Config UI Components', () => {
           expect.objectContaining({ method: 'POST' })
         );
       });
+    });
+
+    it('switches Financial Year in AdminLeaveBalancesManager and updates API query & rollover target', async () => {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValue({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              success: true,
+              data: { year: 2026, leaveTypes: sampleLeaveTypes, employees: [] },
+            }),
+        });
+
+      render(<AdminLeaveBalancesManager />);
+
+      await waitFor(() => {
+        expect(global.fetch).toHaveBeenCalledWith('/api/admin/leave-balances?year=2026');
+      });
+
+      const select = screen.getByLabelText(/financial year/i);
+      fireEvent.change(select, { target: { value: '2027' } });
+
+      await waitFor(() => {
+        expect(global.fetch).toHaveBeenCalledWith('/api/admin/leave-balances?year=2027');
+      });
+      expect(screen.getByRole('button', { name: /FY 2027–28 → FY 2028–29/i })).toBeInTheDocument();
     });
   });
 
@@ -516,7 +544,7 @@ describe('Phase 7.5 Leave Management & Dynamic Config UI Components', () => {
         }
         // First call -> PENDING; subsequent focus refresh -> APPROVED
         const callCount = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
-          (args) => String(args[0]) === '/api/leaves'
+          (args) => String(args[0]).startsWith('/api/leaves')
         ).length;
 
         if (callCount <= 1) {
@@ -569,6 +597,65 @@ describe('Phase 7.5 Leave Management & Dynamic Config UI Components', () => {
 
       await waitFor(() => {
         expect(screen.getByText('Approved')).toBeInTheDocument();
+      });
+    });
+
+    it('lets employees switch Financial Year on LeavesPage to inspect carried-forward FY balances', async () => {
+      global.fetch = vi.fn((url: RequestInfo | URL) => {
+        const str = String(url);
+        if (str === '/api/leave-types') {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ success: true, leaveTypes: sampleLeaveTypes }),
+          } as Response);
+        }
+        const targetYear = str.includes('year=2027') ? 2027 : 2026;
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              success: true,
+              data: {
+                year: targetYear,
+                hasJoiningDate: true,
+                requests: [],
+                balances: [
+                  {
+                    leaveType: sampleLeaveTypes[0],
+                    year: targetYear,
+                    entitledDays: targetYear === 2027 ? 0 : 9,
+                    carriedForwardDays: targetYear === 2027 ? 4 : 0,
+                    adjustedDays: 0,
+                    totalEntitlement: targetYear === 2027 ? 4 : 9,
+                    usedDays: 0,
+                    pendingDays: 0,
+                    remainingDays: targetYear === 2027 ? 4 : 9,
+                    availableDays: targetYear === 2027 ? 4 : 9,
+                    notes: null,
+                  },
+                ],
+              },
+            }),
+        } as Response);
+      });
+
+      render(<LeavesPage />);
+
+      await waitFor(() => {
+        expect(screen.getByText('FY 2026–27')).toBeInTheDocument();
+      });
+
+      const select = screen.getByLabelText(/financial year/i);
+      fireEvent.change(select, { target: { value: '2027' } });
+
+      await waitFor(() => {
+        expect(global.fetch).toHaveBeenCalledWith(
+          '/api/leaves?year=2027',
+          expect.objectContaining({ cache: 'no-store' })
+        );
+      });
+      await waitFor(() => {
+        expect(screen.getByText('Carry-Fwd:')).toBeInTheDocument();
       });
     });
   });

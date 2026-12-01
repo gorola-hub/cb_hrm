@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, SlidersHorizontal, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { formatFinancialYearLabel, getISTFinancialYear } from '@/lib/dateUtils';
 import { LeaveBalance } from './LeaveHistoryList';
 
 interface EmployeeBalanceRow {
@@ -16,7 +17,7 @@ interface EmployeeBalanceRow {
 }
 
 export function AdminLeaveBalancesManager() {
-  const currentYear = new Date().getFullYear();
+  const currentYear = getISTFinancialYear();
   const [year, setYear] = useState(currentYear);
   const [employees, setEmployees] = useState<EmployeeBalanceRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -71,7 +72,7 @@ export function AdminLeaveBalancesManager() {
         return;
       }
       setMessage(
-        `Carried forward eligible unused balances from ${year} into ${year + 1} for ${json.processedUsers} employee(s).`
+        `Carried forward eligible unused balances from ${formatFinancialYearLabel(year)} into ${formatFinancialYearLabel(year + 1)} for ${json.processedUsers} employee(s).`
       );
       await fetchBalances(year);
     } catch {
@@ -118,7 +119,7 @@ export function AdminLeaveBalancesManager() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <label htmlFor="balance-year" className="text-xs font-semibold text-muted-foreground font-serif">
-              Year
+              Financial Year (Apr–Mar)
             </label>
             <select
               id="balance-year"
@@ -128,7 +129,7 @@ export function AdminLeaveBalancesManager() {
             >
               {[currentYear - 1, currentYear, currentYear + 1].map((y) => (
                 <option key={y} value={y}>
-                  {y}
+                  {formatFinancialYearLabel(y)}
                 </option>
               ))}
             </select>
@@ -146,14 +147,16 @@ export function AdminLeaveBalancesManager() {
               <RefreshCw className="w-3.5 h-3.5" />
             )}
             <span>
-              Run Carry-Forward Rollover ({year} → {year + 1})
+              Run Carry-Forward Rollover ({formatFinancialYearLabel(year)} →{' '}
+              {formatFinancialYearLabel(year + 1)})
             </span>
           </button>
         </div>
 
         <p className="text-[11px] text-muted-foreground font-serif sm:text-right">
-          Select the source <span className="text-foreground font-medium">Year</span> whose unused
-          leaves you want to roll into {year + 1}. Only leave types with{' '}
+          Select the source <span className="text-foreground font-medium">Financial Year</span>{' '}
+          whose unused leaves you want to roll into {formatFinancialYearLabel(year + 1)}. Only leave
+          types with{' '}
           <span className="text-foreground font-medium">Allow Year-End Carry-Forward</span> enabled
           will carry forward (safe to re-run anytime—recalculates without double-counting).
         </p>
@@ -239,7 +242,8 @@ export function AdminLeaveBalancesManager() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div className="bg-card border border-border rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
             <h3 className="text-base font-bold text-foreground font-serif">
-              Adjust {editTarget.balance.leaveType.name} — {editTarget.userName} ({year})
+              Adjust {editTarget.balance.leaveType.name} — {editTarget.userName} (
+              {formatFinancialYearLabel(year)})
             </h3>
             <form onSubmit={handleAdjustSubmit} className="space-y-3">
               <div className="rounded-xl bg-secondary border border-border px-3 py-2 text-xs text-muted-foreground flex items-center justify-between">

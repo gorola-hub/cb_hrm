@@ -274,12 +274,12 @@ describe('Phase 7.5: Dynamic Leave Types, Per-Employee Balances & Edge Cases', (
       createdTypeCodes.push('LWP');
       const paid = await prisma.leaveTypeConfig.findUniqueOrThrow({ where: { code: 'PAID' } });
 
-      // Restrict PAID Dec 2026 balance to 2 days (12 accrued - 10 adjusted = 2)
+      // Restrict PAID FY 2026-27 Dec balance (fyM=9 -> 9 accrued) to 2 days (9 - 7 = 2)
       await adjustEmployeeLeaveBalance({
         userId: brokerId,
         leaveTypeId: paid.id,
         year: 2026,
-        adjustedDays: -10,
+        adjustedDays: -7,
       });
 
       // Requesting 3 days fails with LV_INSUFFICIENT_BALANCE
@@ -331,57 +331,60 @@ describe('Phase 7.5: Dynamic Leave Types, Per-Employee Balances & Edge Cases', (
       expect(unpaid.success).toBe(true);
     });
 
-    it('handles cross-year leave requests (2026-12-30 to 2027-01-04) accurately per calendar year', async () => {
+    it('handles cross-FY leave requests (2027-03-30 to 2027-04-02) accurately per Financial Year (Apr-Mar)', async () => {
       const paid = await prisma.leaveTypeConfig.findUniqueOrThrow({ where: { code: 'PAID' } });
-      // Give 2 net days in Dec 2026 (12 accrued - 10) and only 1 day in Jan 2027 (1 accrued) -> needs 2 in Jan 2027 -> should reject!
-      await adjustEmployeeLeaveBalance({
+      // Today is Dec 2026 (fyM=9 -> 9 accrued), so -9 leaves 0 as of Dec and 3 net days by end of FY 2026-27 (12 - 9 = 3),
+      // while Apr 2027 has only 1 accrued day (FY 2027-28 fyM=1 -> 1 accrued) -> needs 2 in FY 2027 -> should reject!
+      const adj26 = await adjustEmployeeLeaveBalance({
         userId: brokerId,
         leaveTypeId: paid.id,
         year: 2026,
-        adjustedDays: -10,
+        adjustedDays: -9,
       });
+      expect(adj26.success).toBe(true);
 
       const insufficientNextYear = await submitLeaveRequest(brokerId, {
         leaveTypeCode: 'PAID',
-        startDate: '2026-12-30',
-        endDate: '2027-01-04',
-        reason: 'New Year trip',
+        startDate: '2027-03-30',
+        endDate: '2027-04-02',
+        reason: 'Financial Year-end trip',
       });
       expect(insufficientNextYear.success).toBe(false);
       if (!insufficientNextYear.success) {
         expect(insufficientNextYear.error.code).toBe('LV_INSUFFICIENT_BALANCE');
       }
 
-      // Add +1 adjustment in 2027 (1 accrued + 1 adjusted = 2) -> succeeds and deducts 2 from 2026 + 2 from 2027 after approval
-      await adjustEmployeeLeaveBalance({
+      // Add +1 adjustment in FY 2027-28 (1 Apr accrued + 1 adjusted = 2) -> succeeds and deducts 2 from FY 2026 + 2 from FY 2027 after approval
+      const adj27 = await adjustEmployeeLeaveBalance({
         userId: brokerId,
         leaveTypeId: paid.id,
         year: 2027,
         adjustedDays: 1,
       });
+      expect(adj27.success).toBe(true);
 
       const okCrossYear = await submitLeaveRequest(brokerId, {
         leaveTypeCode: 'PAID',
-        startDate: '2026-12-30',
-        endDate: '2027-01-04',
-        reason: 'New Year trip',
+        startDate: '2027-03-30',
+        endDate: '2027-04-02',
+        reason: 'Financial Year-end trip',
       });
       expect(okCrossYear.success).toBe(true);
       if (!okCrossYear.success) return;
-      expect(okCrossYear.leave.totalDays).toBe(4); // Dec 30, Dec 31, Jan 1, Jan 4 (Jan 2-3 weekend)
+      expect(okCrossYear.leave.totalDays).toBe(4); // Mar 30 (Tue), Mar 31 (Wed), Apr 1 (Thu), Apr 2 (Fri)
 
       await approveLeaveRequest(okCrossYear.leave.id, adminId);
 
-      const bal2026 = (await getEmployeeLeaveBalances(brokerId, 2026, { asOfMonth: 12 })).find(
+      const balFy2026 = (await getEmployeeLeaveBalances(brokerId, 2026, { asOfMonth: 12 })).find(
         (b) => b.leaveType.code === 'PAID'
       );
-      const bal2027 = (await getEmployeeLeaveBalances(brokerId, 2027, { asOfMonth: 1 })).find(
+      const balFy2027 = (await getEmployeeLeaveBalances(brokerId, 2027, { asOfMonth: 1 })).find(
         (b) => b.leaveType.code === 'PAID'
       );
-      expect(bal2026?.usedDays).toBe(2);
-      expect(bal2026?.remainingDays).toBe(0);
-      expect(bal2027?.usedDays).toBe(2);
-      expect(bal2027?.remainingDays).toBe(0);
+      expect(balFy2026?.usedDays).toBe(2);
+      expect(balFy2026?.remainingDays).toBe(1);
+      expect(balFy2027?.usedDays).toBe(2);
+      expect(balFy2027?.remainingDays).toBe(0);
     });
 
     it('prevents approving a pending paid leave if admin reduced balance below required days', async () => {
@@ -396,12 +399,12 @@ describe('Phase 7.5: Dynamic Leave Types, Per-Employee Balances & Edge Cases', (
       expect(req.success).toBe(true);
       if (!req.success) return;
 
-      // Admin reduces quota by -11 days (12 accrued - 11 = 1 remaining) before reviewing
+      // Admin reduces Dec FY 2026-27 balance by -8 days (9 accrued through Dec - 8 = 1 remaining) before reviewing
       await adjustEmployeeLeaveBalance({
         userId: brokerId,
         leaveTypeId: paid.id,
         year: 2026,
-        adjustedDays: -11,
+        adjustedDays: -8,
       });
 
       const approve = await approveLeaveRequest(req.leave.id, adminId);

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { errorResponse, requireAuthenticatedUser } from '@/lib/apiHelpers';
-import { getISTDateString } from '@/lib/dateUtils';
+import { getISTFinancialYear } from '@/lib/dateUtils';
 import { getMyLeaves, submitLeaveRequest } from '@/service/leave.service';
 
 const submitLeaveSchema = z
@@ -21,7 +21,7 @@ export async function GET(request?: Request) {
     const { user, response } = await requireAuthenticatedUser();
     if (response || !user) return response!;
 
-    const defaultYear = parseInt(getISTDateString().slice(0, 4), 10);
+    const defaultYear = getISTFinancialYear();
     let year = defaultYear;
     if (request) {
       const { searchParams } = new URL(request.url);

@@ -176,8 +176,8 @@ Dynamic master catalog of company leave types managed by Administrators.
 | `name` | String | Non-null | Display name (e.g., `"Paid Leave"`) |
 | `description` | String | Nullable | Policy summary |
 | `defaultAnnualDays` | Float | Non-null, Default: `12` | Reference annual cap (live Paid Leave entitlement accrues `+1`/month from `users.dateOfJoining`) |
-| `allowCarryForward` | Boolean | Non-null, Default: `false` | Whether unused days roll into the next calendar year |
-| `maxCarryForwardDays` | Float | Non-null, Default: `0` | Cap on days carried forward per year |
+| `allowCarryForward` | Boolean | Non-null, Default: `false` | Whether unused days roll into the next Financial Year |
+| `maxCarryForwardDays` | Float | Non-null, Default: `0` | Cap on days carried forward per Financial Year |
 | `isPaid` | Boolean | Non-null, Default: `true` | If `false` (e.g. LWP), requests bypass balance limits |
 | `isActive` | Boolean | Non-null, Default: `true` | Inactive types reject new applications while preserving history |
 | `createdAt` / `updatedAt` | DateTime | Audit timestamps | Timestamps |
@@ -185,14 +185,14 @@ Dynamic master catalog of company leave types managed by Administrators.
 ---
 
 ### 4.6 `hrm_leave_balances`
-Per-employee, per-year, per-leave-type quota and adjustment ledger.
+Per-employee, per-Financial-Year, per-leave-type quota and adjustment ledger.
 
 | Column Name | Type | Constraints | Description |
 |---|---|---|---|
 | `id` | String | Primary Key, `@default(cuid())` | Unique balance record ID |
 | `userId` | String | FK $\rightarrow$ `users.id`, `onDelete: Cascade` | Employee ID |
 | `leaveTypeId` | String | FK $\rightarrow$ `hrm_leave_types.id` | Leave type ID |
-| `year` | Integer | Non-null | Calendar year in IST (e.g., `2026`) |
+| `year` | Integer | Non-null | Financial Year start year in IST (Apr 1 – Mar 31, e.g., `2026` = `FY 2026–27`) |
 | `entitledDays` | Float | Non-null | Stored base column (for Paid Leave, live accrued `+1/month` from `dateOfJoining` is computed dynamically at read time) |
 | `carriedForwardDays` | Float | Non-null, Default: `0` | Unused days carried over from `year - 1` |
 | `adjustedDays` | Float | Non-null, Default: `0` | Admin manual +/- adjustment |

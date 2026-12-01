@@ -951,6 +951,19 @@ Previously, the 16-hour `ANOMALY_STALE` safeguard (`BR-IST-004`) ran only when a
 
 ---
 
+### Session Note (2026-12-01): Financial Year (`April 1 – March 31`) Leave Cycle (Decision 12)
+
+#### Root Cause
+Leave balances, monthly Paid Leave accrual, cross-year splits, and Admin carry-forward rollovers previously measured years on a calendar basis (`Jan 1 – Dec 31`). Capital Bridge follows an **April 1 – March 31 Financial Year** (e.g., `FY 2026–27` spans `2026-04-01` to `2027-03-31`), so Jan–Mar belongs to the same Financial Year as the prior Apr–Dec rather than starting a new year at Jan 1.
+
+#### Changes Made
+- **FY Helpers & Monthly Accrual (`src/lib/dateUtils.ts`):** Added `getISTFinancialYear`, `getISTFinancialYearMonth` (`1=Apr ... 12=Mar`), `getFinancialYearForCalendarMonth`, `getFinancialYearDateRange`, and `formatFinancialYearLabel` (`FY YYYY–YY`), and updated `calculateMonthlyAccruedPaidLeaves` to accrue across Apr–Mar of `targetFyYear` (zero DB schema migration required — `hrm_leave_balances.year` holds the FY starting year integer `2026` = `FY 2026–27`).
+- **Repository, Services, APIs & Seed:** Updated `findActiveUserLeaveRequestsForYear` (`src/repository/leave.repository.ts`), `enumerateWeekdayDetailsByYear` / default FY resolution / consecutive-FY guard `toYear === fromYear + 1` in `runCarryForwardRollover` (`src/service/leaveBalance.service.ts`, `src/service/leave.service.ts`), `/api/leaves`, `/api/admin/leave-balances`, and `prisma/seed.ts`.
+- **UI Labels & Controls:** Updated `src/app/(portal)/leaves/page.tsx` (added employee Financial Year selector to view prior/current/upcoming FY balances), `src/components/leaves/AdminLeaveBalancesManager.tsx` (default Financial Year selection, `FY YYYY–YY` dropdown & rollover button `FY 2026–27 → FY 2027–28`, adjust modal header, and helper note), and `src/components/leaves/LeaveHistoryList.tsx` (`FY YYYY–YY` tag on balance cards).
+- **Tests & Docs:** Added `src/tests/financialYearLeave.test.ts` (8 tests covering IST midnight Mar 31/Apr 1 boundaries, Dec 15/16, Jan 15, leap-year Feb 29 cutoffs, past/future default cutoffs, weekend-bridging cross-FY splits, Jan–Mar/cross-FY rollover deductions, and skipped-year rejection) verified RED $\rightarrow$ GREEN, expanded `leaveRoute.test.ts` and `leaveUi.test.tsx` (FY switching on both Admin & Employee portals), aligned `monthlyLeaveAccrual.test.ts` and `leaveTypesAndBalances.test.ts`, documented Decision 12, and updated `project_data.md`, `database_schema.md`, and `test_scenarios.md` (`TS-LV-011`).
+
+---
+
 ## 13. High-Level Phase Specifications (Phase 10)
 
 ### Phase 10: Production Deployment (Railway) & CI/CD Pipeline

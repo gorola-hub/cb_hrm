@@ -234,10 +234,19 @@ All API endpoints and form validations must return standardized JSON error envel
 - **When:** Employee applies for `PAID` (with accrued balance) and `LWP` (`0` accrued).
 - **Then:** Both succeed; `PAID` enforces monthly accrued balance while `LWP` bypasses the balance ceiling.
 
-#### `TS-BAL-002` *(Active — Phase 9.5)*: Monthly Accrued Carry-Forward Rollover & Manual Admin Adjustments
-- **Given:** Employee earned `10` Paid Leaves in `2026` (started Mar 2026), Admin granted `adjustedDays = 2`, employee used `3` approved days (`9` unused), and `PAID` has `allowCarryForward = true`, `maxCarryForwardDays = 6`.
-- **When:** Admin runs carry-forward rollover from `2026` to `2027` twice (idempotency check).
-- **Then:** `2027` receives `carriedForwardDays = 6` (capped at `6`, ignoring pending requests and without double-counting on re-run), layered cleanly on top of `2027`'s monthly `+1` Paid Leave accrual.
+#### `TS-BAL-002` *(Active — Phase 9.5 / Decision 12 FY)*: Monthly Accrued Carry-Forward Rollover & Manual Admin Adjustments
+- **Given:** Employee earned `1` Paid Leave in `FY 2026–27` (joined Nov 16, 2026 -> starts Mar 2027), Admin granted `adjustedDays = 2` (`3` total unused), and `PAID` has `allowCarryForward = true`, `maxCarryForwardDays = 5`.
+- **When:** Admin runs carry-forward rollover from `FY 2026–27` (`2026`) to `FY 2027–28` (`2027`) twice (idempotency check).
+- **Then:** `FY 2027–28` receives `carriedForwardDays = 3`, layered cleanly on top of `FY 2027–28`'s monthly `+1` Paid Leave accrual starting April 2027.
+
+#### `TS-LV-011` *(Active — Financial Year Apr–Mar, Decision 12)*: Financial Year Cycle, Jan–Mar Inclusion & Cross-FY Split (`Mar 30 – Apr 2`)
+- **Given:** Employee joined `"2025-01-01"`.
+- **When:**
+  1. Checking IST Financial Year on `"2027-01-15"`, `"2027-03-31"`, and `"2027-04-01"`.
+  2. Submitting Paid Leave on `"2027-01-04"`–`"2027-01-05"` (`2` days) and cross-FY `"2027-03-30"`–`"2027-04-02"` (`4` weekdays).
+- **Then:**
+  - `"2027-01-15"` and `"2027-03-31"` resolve to `FY 2026–27` (`2026`, `fyMonth = 10` & `12`), while `"2027-04-01"` starts `FY 2027–28` (`2027`, `fyMonth = 1`).
+  - January 2027 leaves deduct from `FY 2026–27`, and `"2027-03-30"`–`"2027-04-02"` splits `2` days against `FY 2026–27` (`Mar 30–31`) and `2` days against `FY 2027–28` (`Apr 1–2`).
 
 ---
 

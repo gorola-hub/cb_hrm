@@ -243,6 +243,13 @@ describe('Leave Management & Dynamic Types/Balances API Routes Integration', () 
     );
     const { leave } = await createRes.json();
 
+    const defaultListRes = await getMyLeavesHandler(
+      createRequest('http://localhost:3001/api/leaves')
+    );
+    expect(defaultListRes.status).toBe(200);
+    const defaultListJson = await defaultListRes.json();
+    expect(defaultListJson.data.year).toBe(2026);
+
     const listRes = await getMyLeavesHandler(
       createRequest('http://localhost:3001/api/leaves?year=2026')
     );
@@ -309,6 +316,16 @@ describe('Leave Management & Dynamic Types/Balances API Routes Integration', () 
     expect(adjJson.balance.entitledDays).toBe(10);
     expect(adjJson.balance.adjustedDays).toBe(2);
 
+    // Reject non-consecutive target rollover year (e.g. 2026 -> 2028)
+    const badRollRes = await carryForwardHandler(
+      createRequest('http://localhost:3001/api/admin/leave-balances/carry-forward', 'POST', {
+        fromYear: 2026,
+        toYear: 2028,
+        userId: brokerId,
+      })
+    );
+    expect(badRollRes.status).toBe(400);
+
     // Run carry-forward rollover 2026 -> 2027
     const rollRes = await carryForwardHandler(
       createRequest('http://localhost:3001/api/admin/leave-balances/carry-forward', 'POST', {
@@ -318,6 +335,13 @@ describe('Leave Management & Dynamic Types/Balances API Routes Integration', () 
       })
     );
     expect(rollRes.status).toBe(200);
+
+    // Verify default GET /api/admin/leave-balances defaults to current Financial Year (2026)
+    const defaultAdminBalRes = await getAdminBalancesHandler(
+      createRequest(`http://localhost:3001/api/admin/leave-balances?userId=${brokerId}`)
+    );
+    expect(defaultAdminBalRes.status).toBe(200);
+    expect((await defaultAdminBalRes.json()).data.year).toBe(2026);
 
     // Verify 2027 balance via GET /api/admin/leave-balances
     const bal2027Res = await getAdminBalancesHandler(

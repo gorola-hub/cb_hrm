@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { CalendarDays, Clock, CheckCircle2, XCircle, Ban, Loader2, AlertCircle } from 'lucide-react';
+import { formatFinancialYearLabel } from '@/lib/dateUtils';
 import { LeaveTypeItem } from './LeaveRequestModal';
 
 export interface LeaveBalance {
@@ -146,6 +147,9 @@ export function LeaveHistoryList({
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground border-t border-border pt-2">
+                <span className="font-mono text-foreground/80">
+                  {formatFinancialYearLabel(b.year)}
+                </span>
                 <span>
                   Used: <strong className="text-foreground font-mono">{b.usedDays}</strong>
                 </span>

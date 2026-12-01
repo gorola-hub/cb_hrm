@@ -1,5 +1,9 @@
 import { LeaveTypeConfig, LeaveBalance } from '@prisma/client';
-import { calculateMonthlyAccruedPaidLeaves, getISTDateString } from '@/lib/dateUtils';
+import {
+  calculateMonthlyAccruedPaidLeaves,
+  getFinancialYearForCalendarMonth,
+  getISTFinancialYear,
+} from '@/lib/dateUtils';
 import { findAllLeaveTypes, findLeaveTypeById } from '@/repository/leaveType.repository';
 import {
   findActiveUsersForBalances,
@@ -44,7 +48,7 @@ function isValidDateStr(dateStr: string): boolean {
 }
 
 /**
- * Enumerates weekday counts and highest covered month (1-12) per calendar year across [startDate, endDate].
+ * Enumerates weekday counts and highest covered Financial Year month (1=Apr..12=Mar) per FY starting year across [startDate, endDate].
  */
 export function enumerateWeekdayDetailsByYear(
   startDate: string,
@@ -60,14 +64,16 @@ export function enumerateWeekdayDetailsByYear(
   while (cursor.getTime() <= end.getTime()) {
     const day = cursor.getUTCDay();
     if (day !== 0 && day !== 6) {
-      const yr = cursor.getUTCFullYear();
-      const month = cursor.getUTCMonth() + 1;
-      const prev = details.get(yr);
+      const { fyYear, fyMonth } = getFinancialYearForCalendarMonth(
+        cursor.getUTCFullYear(),
+        cursor.getUTCMonth() + 1
+      );
+      const prev = details.get(fyYear);
       if (prev) {
         prev.count += 1;
-        prev.maxMonth = Math.max(prev.maxMonth, month);
+        prev.maxMonth = Math.max(prev.maxMonth, fyMonth);
       } else {
-        details.set(yr, { count: 1, maxMonth: month });
+        details.set(fyYear, { count: 1, maxMonth: fyMonth });
       }
     }
     cursor.setUTCDate(cursor.getUTCDate() + 1);
@@ -76,7 +82,7 @@ export function enumerateWeekdayDetailsByYear(
 }
 
 /**
- * Counts weekdays (Mon-Fri) per calendar year across an inclusive [startDate, endDate] range.
+ * Counts weekdays (Mon-Fri) per Financial Year (April 1 - March 31) across an inclusive [startDate, endDate] range.
  */
 export function enumerateWeekdaysByYear(startDate: string, endDate: string): Map<number, number> {
   const counts = new Map<number, number>();
@@ -87,12 +93,12 @@ export function enumerateWeekdaysByYear(startDate: string, endDate: string): Map
 }
 
 /**
- * Returns per-leave-type balances plus joining-date status for an employee in the given IST calendar year.
+ * Returns per-leave-type balances plus joining-date status for an employee in the given IST Financial Year (Apr-Mar).
  * Paid leave entitlement is calculated dynamically from users.dateOfJoining (+1/month after 3-month cutoff).
  */
 export async function getEmployeeLeaveBalancesWithMeta(
   userId: string,
-  year: number = parseInt(getISTDateString().slice(0, 4), 10),
+  year: number = getISTFinancialYear(),
   options?: { asOfMonth?: number; dateOfJoining?: Date | null }
 ): Promise<EmployeeLeaveBalanceSnapshot> {
   const [userRecord, allTypes, existingBalances, activeRequests] = await Promise.all([
@@ -171,11 +177,11 @@ export async function getEmployeeLeaveBalancesWithMeta(
 }
 
 /**
- * Returns per-leave-type balances for an employee in the given IST calendar year.
+ * Returns per-leave-type balances for an employee in the given IST Financial Year (Apr-Mar).
  */
 export async function getEmployeeLeaveBalances(
   userId: string,
-  year: number = parseInt(getISTDateString().slice(0, 4), 10),
+  year: number = getISTFinancialYear(),
   options?: { asOfMonth?: number; dateOfJoining?: Date | null }
 ): Promise<EmployeeLeaveBalanceView[]> {
   const snapshot = await getEmployeeLeaveBalancesWithMeta(userId, year, options);
@@ -256,12 +262,12 @@ export async function runCarryForwardRollover(
   | { success: true; fromYear: number; toYear: number; processedUsers: number }
   | { success: false; error: { code: string; message: string; status?: number } }
 > {
-  if (!Number.isInteger(fromYear) || !Number.isInteger(toYear) || toYear <= fromYear) {
+  if (!Number.isInteger(fromYear) || !Number.isInteger(toYear) || toYear !== fromYear + 1) {
     return {
       success: false,
       error: {
         code: 'VALIDATION_ERROR',
-        message: 'Target rollover year must be greater than source year.',
+        message: 'Carry-forward rollover can only run into the immediately following Financial Year.',
         status: 400,
       },
     };
@@ -302,7 +308,7 @@ export async function runCarryForwardRollover(
  * Returns company-wide employee balances for Admin inspection and editing.
  */
 export async function listCompanyLeaveBalances(
-  year: number = parseInt(getISTDateString().slice(0, 4), 10),
+  year: number = getISTFinancialYear(),
   userId?: string
 ) {
   const [users, leaveTypes] = await Promise.all([

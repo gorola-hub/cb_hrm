@@ -65,28 +65,33 @@ describe('Phase 9.5: Monthly Paid Leave Accrual & 3-Month Probation Cutoff', () 
   });
 
   describe('calculateMonthlyAccruedPaidLeaves() (TS-LV-006)', () => {
-    it('joined on/before 15th (Nov 15): 3-month wait Nov/Dec/Jan -> starts Feb 1 (+1/month)', () => {
+    it('joined on/before 15th (Nov 15): 3-month wait Nov/Dec/Jan -> starts Feb 1 (+1/month within FY)', () => {
       const doj = new Date('2026-11-15');
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 11)).toBe(0);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 12)).toBe(0);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 1)).toBe(0);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 2)).toBe(1);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 3)).toBe(2);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 12)).toBe(11);
+      // FY 2026-27 (Apr 2026 - Mar 2027): Nov=8, Dec=9, Jan 2027=10, Feb 2027=11, Mar 2027=12
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 8)).toBe(0);
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 9)).toBe(0);
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 10)).toBe(0);
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 11)).toBe(1);
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 12)).toBe(2);
+      // FY 2027-28 (Apr 2027 - Mar 2028)
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 1)).toBe(1);
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 12)).toBe(12);
     });
 
-    it('joined after 15th (Nov 16): Nov excluded, 3-month wait Dec/Jan/Feb -> starts Mar 1 (+1/month)', () => {
+    it('joined after 15th (Nov 16): Nov excluded, 3-month wait Dec/Jan/Feb -> starts Mar 1 (+1/month within FY)', () => {
       const doj = new Date('2026-11-16');
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 12)).toBe(0);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 1)).toBe(0);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 2)).toBe(0);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 3)).toBe(1);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 4)).toBe(2);
-      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 12)).toBe(10);
+      // FY 2026-27: Dec=9, Jan=10, Feb=11, Mar=12
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 9)).toBe(0);
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 10)).toBe(0);
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 11)).toBe(0);
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2026, 12)).toBe(1);
+      // FY 2027-28: Apr 2027=1 .. Mar 2028=12
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 1)).toBe(1);
+      expect(calculateMonthlyAccruedPaidLeaves(doj, 2027, 12)).toBe(12);
     });
 
     it('returns 0 when dateOfJoining is null (TS-LV-008)', () => {
-      expect(calculateMonthlyAccruedPaidLeaves(null, 2026, 11)).toBe(0);
+      expect(calculateMonthlyAccruedPaidLeaves(null, 2026, 8)).toBe(0);
     });
   });
 
@@ -113,13 +118,13 @@ describe('Phase 9.5: Monthly Paid Leave Accrual & 3-Month Probation Cutoff', () 
     });
 
     it('allows Nov 30 - Dec 2 (3 weekdays) when Oct 1 + Nov 1 = 2 and Dec 1 gives 3rd leave, blocks Nov-only 3 days, deducts & restores cleanly', async () => {
-      // Joined 2026-07-10 (<= 15th): wait Jul, Aug, Sep -> accrual begins Oct 1 (Oct=1, Nov=2, Dec=3)
+      // Joined 2026-07-10 (<= 15th): wait Jul, Aug, Sep -> accrual begins Oct 1 (Oct=fyM 7, Nov=fyM 8, Dec=fyM 9)
       await prisma.user.update({
         where: { id: brokerId },
         data: { dateOfJoining: new Date('2026-07-10') },
       });
 
-      const asOfNov = await getEmployeeLeaveBalances(brokerId, 2026, { asOfMonth: 11 });
+      const asOfNov = await getEmployeeLeaveBalances(brokerId, 2026, { asOfMonth: 8 });
       const novPaid = asOfNov.find((b) => b.leaveType.code === 'PAID');
       expect(novPaid?.entitledDays).toBe(2);
       expect(novPaid?.remainingDays).toBe(2);

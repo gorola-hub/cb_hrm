@@ -16,7 +16,7 @@ import {
   getEmployeeLeaveBalances,
   getEmployeeLeaveBalancesWithMeta,
 } from '@/service/leaveBalance.service';
-import { getISTDateString } from '@/lib/dateUtils';
+import { getISTFinancialYear } from '@/lib/dateUtils';
 
 export type LeaveRecordWithUsers = Awaited<ReturnType<typeof findLeavesByUserId>>[number];
 
@@ -150,7 +150,7 @@ export async function submitLeaveRequest(
     };
   }
 
-  // Enforce balance per calendar year (evaluated up to each year-segment's leave end month)
+  // Enforce balance per Financial Year (Apr-Mar, evaluated up to each FY segment's leave end month)
   if (leaveType.isPaid) {
     const detailsByYear = enumerateWeekdayDetailsByYear(input.startDate, input.endDate);
     for (const [year, { count: daysNeeded, maxMonth }] of detailsByYear.entries()) {
@@ -183,11 +183,11 @@ export async function submitLeaveRequest(
 }
 
 /**
- * Returns an employee's leave request history and per-type balance summary for the requested IST year.
+ * Returns an employee's leave request history and per-type balance summary for the requested IST Financial Year (Apr-Mar).
  */
 export async function getMyLeaves(
   userId: string,
-  year: number = parseInt(getISTDateString().slice(0, 4), 10)
+  year: number = getISTFinancialYear()
 ) {
   const [requests, snapshot] = await Promise.all([
     findLeavesByUserId(userId),

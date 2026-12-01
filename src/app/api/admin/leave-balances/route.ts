@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
-import { getISTDateString } from '@/lib/dateUtils';
+import { getISTFinancialYear } from '@/lib/dateUtils';
 import { listCompanyLeaveBalances } from '@/service/leaveBalance.service';
 
 export async function GET(request: Request) {
@@ -11,7 +11,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const yearParam = searchParams.get('year');
     const userId = searchParams.get('userId') || undefined;
-    const defaultYear = parseInt(getISTDateString().slice(0, 4), 10);
+    const defaultYear = getISTFinancialYear();
     const year = yearParam ? parseInt(yearParam, 10) : defaultYear;
 
     if (!Number.isInteger(year) || year < 2020 || year > 2100) {

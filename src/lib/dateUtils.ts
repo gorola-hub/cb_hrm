@@ -90,18 +90,74 @@ export function evaluateAttendanceStatus(netWorkMinutes: number): 'P' | 'HD' | '
 }
 
 /**
+ * Returns the IST Financial Year starting year (April 1 – March 31).
+ * Examples: 2026-12-01 -> 2026 (FY 2026–27), 2027-03-31 -> 2026 (FY 2026–27), 2027-04-01 -> 2027 (FY 2027–28).
+ */
+export function getISTFinancialYear(date: Date = new Date()): number {
+  const istDate = getISTDateString(date);
+  const year = parseInt(istDate.slice(0, 4), 10);
+  const month = parseInt(istDate.slice(5, 7), 10);
+  return month >= 4 ? year : year - 1;
+}
+
+/**
+ * Returns the 1-based month index within the IST Financial Year (1 = April ... 9 = December, 10 = January, 11 = February, 12 = March).
+ */
+export function getISTFinancialYearMonth(date: Date = new Date()): number {
+  const calendarMonth = parseInt(getISTDateString(date).slice(5, 7), 10);
+  return calendarMonth >= 4 ? calendarMonth - 3 : calendarMonth + 9;
+}
+
+/**
+ * Maps a calendar (year, month 1..12) to its Financial Year starting year and FY month index (1..12).
+ */
+export function getFinancialYearForCalendarMonth(
+  calendarYear: number,
+  calendarMonth: number
+): { fyYear: number; fyMonth: number } {
+  if (calendarMonth >= 4) {
+    return { fyYear: calendarYear, fyMonth: calendarMonth - 3 };
+  }
+  return { fyYear: calendarYear - 1, fyMonth: calendarMonth + 9 };
+}
+
+/**
+ * Returns the inclusive IST YYYY-MM-DD bounds for a Financial Year starting in `fyStartYear` (April 1 to March 31).
+ */
+export function getFinancialYearDateRange(fyStartYear: number): {
+  startDate: string;
+  endDate: string;
+} {
+  return {
+    startDate: `${fyStartYear}-04-01`,
+    endDate: `${fyStartYear + 1}-03-31`,
+  };
+}
+
+/**
+ * Formats a Financial Year start year (e.g. 2026) as "FY 2026–27".
+ */
+export function formatFinancialYearLabel(fyStartYear: number): string {
+  const nextTwoDigits = String((fyStartYear + 1) % 100).padStart(2, '0');
+  return `FY ${fyStartYear}–${nextTwoDigits}`;
+}
+
+/**
  * Calculates monthly accrued Paid Leaves (+1 on the 1st of each eligible month in IST)
- * after a 3-month post-joining waiting period (Decision 11):
+ * within a Financial Year (`targetFyYear`: April 1 of `targetFyYear` through March 31 of `targetFyYear + 1`)
+ * after a 3-month post-joining waiting period (Decision 11 & Financial Year Apr-Mar rule):
  * - Joined on/before 15th (day <= 15): waiting period includes joining month -> starts joiningMonth + 3
  * - Joined after 15th (day > 15): joining month excluded -> starts joiningMonth + 4
  * - Missing joining date (null/undefined): returns 0
+ *
+ * @param asOfFyMonth Optional 1..12 Financial Year month cutoff (1=Apr ... 9=Dec, 10=Jan, 11=Feb, 12=Mar).
  */
 export function calculateMonthlyAccruedPaidLeaves(
   dateOfJoining: Date | null | undefined,
-  targetYear: number,
-  asOfMonth?: number
+  targetFyYear: number,
+  asOfFyMonth?: number
 ): number {
-  if (!dateOfJoining || !Number.isInteger(targetYear)) {
+  if (!dateOfJoining || !Number.isInteger(targetFyYear)) {
     return 0;
   }
 
@@ -119,27 +175,27 @@ export function calculateMonthlyAccruedPaidLeaves(
   const probationMonthsOffset = joinDay <= 15 ? 3 : 4;
   const eligibleStartMonthIndex = joinMonthIndex + probationMonthsOffset;
 
-  let defaultLimitMonth: number;
-  if (asOfMonth !== undefined) {
-    defaultLimitMonth = asOfMonth;
+  let defaultLimitFyMonth: number;
+  if (asOfFyMonth !== undefined) {
+    defaultLimitFyMonth = asOfFyMonth;
   } else {
-    const todayIST = getISTDateString();
-    const curYear = parseInt(todayIST.slice(0, 4), 10);
-    const curMonth = parseInt(todayIST.slice(5, 7), 10);
-    if (targetYear < curYear) {
-      defaultLimitMonth = 12;
-    } else if (targetYear === curYear) {
-      defaultLimitMonth = curMonth;
+    const curFyYear = getISTFinancialYear();
+    const curFyMonth = getISTFinancialYearMonth();
+    if (targetFyYear < curFyYear) {
+      defaultLimitFyMonth = 12;
+    } else if (targetFyYear === curFyYear) {
+      defaultLimitFyMonth = curFyMonth;
     } else {
-      defaultLimitMonth = 0;
+      defaultLimitFyMonth = 0;
     }
   }
 
-  const limitMonth = Math.max(0, Math.min(12, Math.trunc(defaultLimitMonth)));
+  const limitFyMonth = Math.max(0, Math.min(12, Math.trunc(defaultLimitFyMonth)));
   let accrued = 0;
-  for (let m = 1; m <= limitMonth; m++) {
-    const monthIndex = targetYear * 12 + (m - 1);
-    if (monthIndex >= eligibleStartMonthIndex) {
+  for (let fyM = 1; fyM <= limitFyMonth; fyM++) {
+    // fyM=1 is April of targetFyYear (calendar month index 3); fyM=10..12 is Jan..Mar of targetFyYear + 1
+    const calendarMonthIndex = targetFyYear * 12 + 2 + fyM;
+    if (calendarMonthIndex >= eligibleStartMonthIndex) {
       accrued++;
     }
   }
