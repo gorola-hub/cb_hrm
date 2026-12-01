@@ -6,6 +6,7 @@ import {
   overrideLeaveAttendanceOnPunchIn,
   closeAttendanceRecord,
   findMonthlyAttendanceByUserId,
+  markAttendanceRecordAsStale,
 } from '@/repository/attendance.repository';
 import { findActiveBreakForAttendance } from '@/repository/break.repository';
 import { prisma } from '@/lib/prisma';
@@ -14,28 +15,50 @@ import {
   parseShiftStartInIST,
   evaluateShiftTimeliness,
   evaluateAttendanceStatus,
+  STALE_SHIFT_THRESHOLD_MS,
 } from '@/lib/dateUtils';
 import { AttendanceRecord, Shift, BreakRecord, AttendanceStatus } from '@prisma/client';
 
+/**
+ * Checks whether the employee's open IN_PROGRESS shift has exceeded 16 hours (Rule BR-IST-004).
+ * If so, marks it ANOMALY_STALE in the DB (preserving lastPunchOut = null) so normal operations are unblocked.
+ */
+export async function resolveOrCloseStaleActiveAttendance(
+  userId: string,
+  referenceTime: Date = new Date()
+) {
+  const activeRecord = await findActiveAttendanceByUserId(userId);
+  if (!activeRecord) {
+    return { activeRecord: null, staleClosedRecord: null };
+  }
+
+  if (referenceTime.getTime() - activeRecord.firstPunchIn.getTime() > STALE_SHIFT_THRESHOLD_MS) {
+    await markAttendanceRecordAsStale(activeRecord.id);
+    return { activeRecord: null, staleClosedRecord: activeRecord };
+  }
+
+  return { activeRecord, staleClosedRecord: null };
+}
+
 export type AttendanceResult =
   | {
-      success: true;
-      record: AttendanceRecord & { shift?: Shift | null };
-    }
+    success: true;
+    record: AttendanceRecord & { shift?: Shift | null };
+  }
   | {
-      success: false;
-      error: {
-        code: string;
-        message: string;
-      };
+    success: false;
+    error: {
+      code: string;
+      message: string;
     };
+  };
 
 /**
  * Records punch-in for an employee anchored strictly to IST workDate.
  */
 export async function punchIn(userId: string, punchTime: Date = new Date()): Promise<AttendanceResult> {
-  // 1. Check if user already has an active shift
-  const activeRecord = await findActiveAttendanceByUserId(userId);
+  // 1. Check if user already has an active shift (auto-flagging >16h shifts as ANOMALY_STALE)
+  const { activeRecord } = await resolveOrCloseStaleActiveAttendance(userId, punchTime);
   if (activeRecord) {
     return {
       success: false,
@@ -94,20 +117,20 @@ export async function punchIn(userId: string, punchTime: Date = new Date()): Pro
   const record =
     existingRecordForDate?.status === 'LV'
       ? await overrideLeaveAttendanceOnPunchIn(existingRecordForDate.id, {
-          shiftId: assignedShift?.id || null,
-          firstPunchIn: punchTime,
-          isLate,
-          lateMinutes,
-        })
+        shiftId: assignedShift?.id || null,
+        firstPunchIn: punchTime,
+        isLate,
+        lateMinutes,
+      })
       : await createAttendanceRecord({
-          userId,
-          shiftId: assignedShift?.id || null,
-          workDate,
-          firstPunchIn: punchTime,
-          isLate,
-          lateMinutes,
-          status: 'IN_PROGRESS',
-        });
+        userId,
+        shiftId: assignedShift?.id || null,
+        workDate,
+        firstPunchIn: punchTime,
+        isLate,
+        lateMinutes,
+        status: 'IN_PROGRESS',
+      });
 
   return {
     success: true,
@@ -120,8 +143,21 @@ export async function punchIn(userId: string, punchTime: Date = new Date()): Pro
  * Includes Rule BR-BRK-002 auto-close: if punch-out occurs while on break, active break is ended atomically in a transaction.
  */
 export async function punchOut(userId: string, punchTime: Date = new Date()): Promise<AttendanceResult> {
-  // 1. Find active attendance record
-  const activeRecord = await findActiveAttendanceByUserId(userId);
+  // 1. Find active attendance record (auto-flagging >16h forgotten shifts instead of recording bogus hours)
+  const { activeRecord, staleClosedRecord } = await resolveOrCloseStaleActiveAttendance(
+    userId,
+    punchTime
+  );
+  if (staleClosedRecord) {
+    return {
+      success: false,
+      error: {
+        code: 'ATT_SHIFT_STALE',
+        message:
+          'Your previous shift exceeded 16 hours without punching out and has been flagged as stale for admin regularization.',
+      },
+    };
+  }
   if (!activeRecord) {
     return {
       success: false,
@@ -207,27 +243,33 @@ export async function punchOut(userId: string, punchTime: Date = new Date()): Pr
   };
 }
 
-export async function getTodayShiftState(userId: string) {
-  const activeRecord = await findActiveAttendanceByUserId(userId);
+export async function getTodayShiftState(userId: string, referenceTime: Date = new Date()) {
+  const { activeRecord, staleClosedRecord } = await resolveOrCloseStaleActiveAttendance(
+    userId,
+    referenceTime
+  );
   if (activeRecord) {
     return {
       state: 'ACTIVE',
       record: activeRecord,
+      staleClosedWorkDate: null as string | null,
     };
   }
 
-  const todayIST = getISTDateString();
+  const todayIST = getISTDateString(referenceTime);
   const todayRecord = await findAttendanceByUserIdAndWorkDate(userId, todayIST);
   if (todayRecord && todayRecord.status !== 'LV') {
     return {
       state: 'COMPLETED',
       record: todayRecord,
+      staleClosedWorkDate: staleClosedRecord?.workDate ?? null,
     };
   }
 
   return {
     state: 'IDLE',
     record: todayRecord ?? null,
+    staleClosedWorkDate: staleClosedRecord?.workDate ?? null,
   };
 }
 

@@ -126,5 +126,26 @@ describe('PunchCard API Response State Sync', () => {
       expect(screen.getByText('23:20')).toBeInTheDocument();
     });
   });
+
+  it('displays stale-shift alert banner when /api/attendance/today returns staleClosedWorkDate', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          success: true,
+          state: 'IDLE',
+          record: null,
+          staleClosedWorkDate: '2026-11-27',
+        }),
+    });
+
+    render(<PunchCard />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Not Punched In')).toBeInTheDocument();
+      expect(screen.getByText(/2026-11-27/)).toBeInTheDocument();
+      expect(screen.getByText(/exceeded 16 hours/i)).toBeInTheDocument();
+    });
+  });
 });
 

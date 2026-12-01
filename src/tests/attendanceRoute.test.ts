@@ -80,14 +80,20 @@ describe('Attendance API Routes Integration', () => {
   });
 
   it('today route returns current state', async () => {
-    const idleRes = await todayHandler();
-    const idleData = await idleRes.json();
-    expect(idleData.state).toBe('IDLE');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-24T15:00:00.000Z'));
+    try {
+      const idleRes = await todayHandler();
+      const idleData = await idleRes.json();
+      expect(idleData.state).toBe('IDLE');
 
-    await punchInHandler(createRequest({ timestamp: validPunchInTimestamp }));
-    const activeRes = await todayHandler();
-    const activeData = await activeRes.json();
-    expect(activeData.state).toBe('ACTIVE');
-    expect(activeData.record).toBeDefined();
+      await punchInHandler(createRequest({ timestamp: validPunchInTimestamp }));
+      const activeRes = await todayHandler();
+      const activeData = await activeRes.json();
+      expect(activeData.state).toBe('ACTIVE');
+      expect(activeData.record).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

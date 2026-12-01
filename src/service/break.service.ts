@@ -1,4 +1,4 @@
-import { findActiveAttendanceByUserId } from '@/repository/attendance.repository';
+import { resolveOrCloseStaleActiveAttendance } from '@/service/attendance.service';
 import {
   findActiveBreakForAttendance,
   createBreakRecord,
@@ -37,7 +37,18 @@ export type EndBreakResult =
  * Initiates an unconstrained break during an active shift (Rule BR-BRK-001/002).
  */
 export async function startBreak(userId: string, breakTime: Date = new Date()): Promise<StartBreakResult> {
-  const activeShift = await findActiveAttendanceByUserId(userId);
+  const { activeRecord: activeShift, staleClosedRecord } =
+    await resolveOrCloseStaleActiveAttendance(userId, breakTime);
+  if (staleClosedRecord) {
+    return {
+      success: false,
+      error: {
+        code: 'ATT_SHIFT_STALE',
+        message:
+          'Your previous shift exceeded 16 hours without punching out and has been flagged as stale for admin regularization.',
+      },
+    };
+  }
   if (!activeShift) {
     return {
       success: false,
@@ -70,7 +81,18 @@ export async function startBreak(userId: string, breakTime: Date = new Date()): 
  * Resumes work from an active break, computing duration and updating cumulative break minutes.
  */
 export async function endBreak(userId: string, resumeTime: Date = new Date()): Promise<EndBreakResult> {
-  const activeShift = await findActiveAttendanceByUserId(userId);
+  const { activeRecord: activeShift, staleClosedRecord } =
+    await resolveOrCloseStaleActiveAttendance(userId, resumeTime);
+  if (staleClosedRecord) {
+    return {
+      success: false,
+      error: {
+        code: 'ATT_SHIFT_STALE',
+        message:
+          'Your previous shift exceeded 16 hours without punching out and has been flagged as stale for admin regularization.',
+      },
+    };
+  }
   if (!activeShift) {
     return {
       success: false,
@@ -111,8 +133,11 @@ export async function endBreak(userId: string, resumeTime: Date = new Date()): P
   };
 }
 
-export async function getCurrentBreakState(userId: string) {
-  const activeShift = await findActiveAttendanceByUserId(userId);
+export async function getCurrentBreakState(userId: string, referenceTime: Date = new Date()) {
+  const { activeRecord: activeShift } = await resolveOrCloseStaleActiveAttendance(
+    userId,
+    referenceTime
+  );
   if (!activeShift) {
     return {
       isOnBreak: false,

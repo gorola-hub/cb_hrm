@@ -16,6 +16,19 @@ export async function findActiveAttendanceByUserId(userId: string) {
   });
 }
 
+export async function markAttendanceRecordAsStale(id: string) {
+  return prisma.attendanceRecord.updateMany({
+    where: {
+      id,
+      status: 'IN_PROGRESS',
+      lastPunchOut: null,
+    },
+    data: {
+      status: 'ANOMALY_STALE',
+    },
+  });
+}
+
 export async function findAttendanceByUserIdAndWorkDate(userId: string, workDate: string) {
   return prisma.attendanceRecord.findUnique({
     where: {

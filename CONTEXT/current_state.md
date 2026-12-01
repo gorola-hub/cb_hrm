@@ -937,6 +937,20 @@ CRM sets an employee's `dateOfJoining` (e.g., `2026-06-16`) $\rightarrow$ Employ
 
 ---
 
+### Session Note (2026-12-01): Employee-Side 16-Hour Stale Shift Auto-Detection Fix
+
+#### Root Cause
+Previously, the 16-hour `ANOMALY_STALE` safeguard (`BR-IST-004`) ran only when an Administrator opened `/admin/attendance` (`getLiveRoster`) or when `/api/admin/attendance/stale-check` was triggered. If an employee forgot to punch out (e.g., closing the local server / leaving a shift open for >16 hours) and no admin opened `/admin/attendance`, returning to `/dashboard` (`GET /api/attendance/today`) kept showing the old `IN_PROGRESS` shift as active (`On Shift`) and blocked subsequent punch-ins.
+
+#### Changes Made
+- Shared constant `STALE_SHIFT_THRESHOLD_MS` (`16 * 60 * 60 * 1000`) exported in `src/lib/dateUtils.ts` and reused across `adminAttendance.service.ts` and `attendance.service.ts`.
+- Added `markAttendanceRecordAsStale(id)` in `src/repository/attendance.repository.ts` and `resolveOrCloseStaleActiveAttendance(userId, referenceTime)` in `src/service/attendance.service.ts`.
+- Enforced automatic stale transition (`status = ANOMALY_STALE`, preserving `lastPunchOut = null`) inside `getTodayShiftState()`, `punchIn()`, `punchOut()` (`ATT_SHIFT_STALE`), and `startBreak()` / `endBreak()` / `getCurrentBreakState()` (`src/service/break.service.ts`).
+- Updated `src/components/attendance/PunchCard.tsx` to display `staleClosedWorkDate` banner when an overdue prior shift is auto-flagged on dashboard load, handle `ATT_SHIFT_STALE` gracefully, and render the `ANOMALY_STALE` badge cleanly in `COMPLETED` view.
+- Verified RED $\rightarrow$ GREEN with `src/tests/staleShiftAutoDetection.test.ts` (4 tests) and `src/tests/punchCardUi.test.tsx` (3 tests), followed by `npm run ci:quality`.
+
+---
+
 ## 13. High-Level Phase Specifications (Phase 10)
 
 ### Phase 10: Production Deployment (Railway) & CI/CD Pipeline

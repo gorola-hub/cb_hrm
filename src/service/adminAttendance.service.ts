@@ -4,6 +4,7 @@ import {
   evaluateShiftTimeliness,
   getISTDateString,
   parseShiftStartInIST,
+  STALE_SHIFT_THRESHOLD_MS,
 } from '@/lib/dateUtils';
 import {
   findAssignedShiftForUserDate,
@@ -17,7 +18,7 @@ import {
   regularizeAttendanceInTransaction,
 } from '@/repository/adminAttendance.repository';
 
-const STALE_THRESHOLD_MS = 16 * 60 * 60 * 1000;
+const STALE_THRESHOLD_MS = STALE_SHIFT_THRESHOLD_MS;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export type LiveRosterState =

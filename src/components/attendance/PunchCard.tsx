@@ -56,6 +56,7 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
   const [activeBreak, setActiveBreak] = useState<BreakRecord | null>(null);
   const [elapsedWork, setElapsedWork] = useState<string>('00:00:00');
   const [elapsedBreak, setElapsedBreak] = useState<string>('00:00:00');
+  const [staleNoticeWorkDate, setStaleNoticeWorkDate] = useState<string | null>(null);
 
   // Fetch current shift state
   async function fetchCurrentState(showLoading = true) {
@@ -64,8 +65,9 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
         setLoading(true);
       }
       setError(null);
-      const res = await fetch('/api/attendance/today');
+      const res = await fetch('/api/attendance/today', { cache: 'no-store' });
       const data = await res.json();
+      setStaleNoticeWorkDate(data.staleClosedWorkDate ?? null);
 
       if (data.state === 'ACTIVE' && data.record) {
         setAttendance(data.record);
@@ -167,6 +169,7 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
 
       if (res.ok && data.success) {
         setAttendance(data.record ?? data.data ?? null);
+        setStaleNoticeWorkDate(null);
         setState('WORKING');
         onAttendanceUpdated?.();
       } else {
@@ -204,6 +207,9 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
         onAttendanceUpdated?.();
       } else {
         setError(data.error?.message || 'Failed to start break');
+        if (data.error?.code === 'ATT_SHIFT_STALE') {
+          await fetchCurrentState(false);
+        }
       }
     } catch {
       setError('Network error while starting break');
@@ -226,6 +232,9 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
         onAttendanceUpdated?.();
       } else {
         setError(data.error?.message || 'Failed to end break');
+        if (data.error?.code === 'ATT_SHIFT_STALE') {
+          await fetchCurrentState(false);
+        }
       }
     } catch {
       setError('Network error while resuming work');
@@ -248,6 +257,9 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
         onAttendanceUpdated?.();
       } else {
         setError(data.error?.message || 'Failed to punch out');
+        if (data.error?.code === 'ATT_SHIFT_STALE') {
+          await fetchCurrentState(false);
+        }
       }
     } catch {
       setError('Network error while punching out');
@@ -310,6 +322,17 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
           </div>
         )}
       </div>
+
+      {staleNoticeWorkDate && (
+        <div className="flex items-start gap-3 p-3.5 bg-amber-500/10 border border-amber-400/40 rounded-xl text-xs text-amber-300 font-serif">
+          <AlertCircle className="w-4 h-4 shrink-0 text-[#ffd700] mt-0.5" />
+          <span>
+            Your previous shift from <strong className="font-mono">{staleNoticeWorkDate}</strong>{' '}
+            exceeded 16 hours without punching out and has been flagged as stale for admin
+            regularization. You can punch in for today&apos;s shift below.
+          </span>
+        </div>
+      )}
 
       {error && (
         <div className="flex items-start gap-3 p-3.5 bg-red-950/60 border border-red-800/80 rounded-xl text-sm text-red-300">
@@ -512,6 +535,11 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
                 {attendance.status === 'A' && (
                   <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-rose-500/20 text-rose-500 dark:text-rose-400 border border-rose-500/30">
                     Absent (&lt;5h)
+                  </span>
+                )}
+                {attendance.status === 'ANOMALY_STALE' && (
+                  <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-rose-500/20 text-rose-400 border border-rose-500/40">
+                    Stale (&gt;16h)
                   </span>
                 )}
               </div>

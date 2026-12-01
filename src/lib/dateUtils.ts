@@ -1,6 +1,7 @@
 import { formatInTimeZone } from 'date-fns-tz';
 
 export const IST_TIMEZONE = 'Asia/Kolkata';
+export const STALE_SHIFT_THRESHOLD_MS = 16 * 60 * 60 * 1000;
 
 /**
  * Returns the current or provided date formatted as YYYY-MM-DD in Indian Standard Time (IST).

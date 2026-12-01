@@ -46,7 +46,7 @@ describe('Unlimited Break Engine & State Machine (TS-BRK)', () => {
       expect(result.breakRecord.durationMinutes).toBe(0);
     }
 
-    const state = await getCurrentBreakState(testUserId);
+    const state = await getCurrentBreakState(testUserId, new Date('2026-11-24T14:40:00.000Z'));
     expect(state.isOnBreak).toBe(true);
     expect(state.activeBreak).toBeDefined();
   });
@@ -87,7 +87,7 @@ describe('Unlimited Break Engine & State Machine (TS-BRK)', () => {
       expect(resumeResult.totalBreakMinutes).toBe(22);
     }
 
-    const state = await getCurrentBreakState(testUserId);
+    const state = await getCurrentBreakState(testUserId, new Date('2026-11-24T14:40:00.000Z'));
     expect(state.isOnBreak).toBe(false);
   });
 
