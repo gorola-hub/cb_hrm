@@ -43,6 +43,24 @@ export async function findShiftById(id: string) {
   return prisma.shift.findUnique({ where: { id } });
 }
 
+export async function findShiftWithUsageById(id: string) {
+  return prisma.shift.findUnique({
+    where: { id },
+    include: {
+      _count: {
+        select: {
+          employeeShifts: true,
+          attendanceRecords: true,
+        },
+      },
+    },
+  });
+}
+
+export async function deleteShiftRecord(id: string) {
+  return prisma.shift.delete({ where: { id } });
+}
+
 export async function findShiftByCode(code: string) {
   return prisma.shift.findUnique({ where: { code: code.trim().toUpperCase() } });
 }

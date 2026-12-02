@@ -1,8 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import {
   listShifts,
   createShift,
   updateShift,
+  deleteShift,
   assignEmployeeShift,
   listEmployeeShiftAssignments,
   updateEmployeeShiftAssignment,
@@ -220,6 +223,53 @@ describe('Phase 9: Shift Master & Employee Shift Assignment (FR-ADM-005)', () =>
 
     const deleted = await deleteEmployeeShiftAssignment(second.assignment.id);
     expect(deleted.success).toBe(true);
+  });
+
+  it('safely deletes unused shifts, blocks SHIFT_IN_USE when referenced, and seeds 9-hour (540m) master shifts', async () => {
+    createdShiftCodes.push('SHIFT_DEL_TEST');
+
+    const missing = await deleteShift('non_existent_shift_id');
+    expect(missing.success).toBe(false);
+    if (!missing.success) {
+      expect(missing.error.code).toBe('SHIFT_NOT_FOUND');
+    }
+
+    const created = await createShift({
+      code: 'SHIFT_DEL_TEST',
+      displayName: '19:00 - 04:00 IST',
+      startTime: '19:00',
+      durationMins: 540,
+      graceMinutes: 15,
+    });
+    expect(created.success).toBe(true);
+    if (!created.success) return;
+
+    const assigned = await assignEmployeeShift({
+      userId: brokerId,
+      shiftId: created.shift.id,
+      effectiveFrom: '2026-12-01',
+    });
+    expect(assigned.success).toBe(true);
+    if (!assigned.success) return;
+
+    // Cannot delete while assigned
+    const blocked = await deleteShift(created.shift.id);
+    expect(blocked.success).toBe(false);
+    if (!blocked.success) {
+      expect(blocked.error.code).toBe('SHIFT_IN_USE');
+    }
+
+    // Remove assignment -> now safe to delete
+    await deleteEmployeeShiftAssignment(assigned.assignment.id);
+    const removed = await deleteShift(created.shift.id);
+    expect(removed.success).toBe(true);
+
+    // Seed file uses 9-hour (540m) shift definitions
+    const seedContent = fs.readFileSync(path.join(process.cwd(), 'prisma/seed.ts'), 'utf8');
+    expect(seedContent).toContain("displayName: '17:00 - 02:00 IST'");
+    expect(seedContent).toContain("displayName: '19:00 - 04:00 IST'");
+    expect(seedContent).toContain("displayName: '19:30 - 04:30 IST'");
+    expect(seedContent).not.toContain('durationMins: 510');
   });
 });
 

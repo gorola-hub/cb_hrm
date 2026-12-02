@@ -108,6 +108,80 @@ describe('Phase 9: Shift Master & Assignment UI Components', () => {
         );
       });
     });
+
+    it('defaults new shift duration to 540 mins (9h), edits a shift via modal, and handles safe delete', async () => {
+      const onRefresh = vi.fn();
+
+      global.fetch = vi
+        .fn()
+        // 1. Save edit (PATCH)
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              success: true,
+              shift: { ...sampleShifts[0], displayName: '19:00 - 04:00 IST', durationMins: 540 },
+            }),
+        })
+        // 2. Delete fails (409 SHIFT_IN_USE)
+        .mockResolvedValueOnce({
+          ok: false,
+          json: () =>
+            Promise.resolve({
+              success: false,
+              error: {
+                code: 'SHIFT_IN_USE',
+                message: 'Cannot delete a shift that has existing assignments or attendance records. Deactivate it instead.',
+              },
+            }),
+        })
+        // 3. Delete succeeds (200)
+        .mockResolvedValueOnce({
+          ok: true,
+          json: () => Promise.resolve({ success: true }),
+        });
+
+      render(<ShiftMasterManager shifts={sampleShifts} onRefresh={onRefresh} />);
+
+      expect((screen.getByLabelText(/duration \(mins\)/i) as HTMLInputElement).value).toBe('540');
+
+      // Open Edit Modal
+      fireEvent.click(screen.getByRole('button', { name: /edit shift shift_1900/i }));
+      fireEvent.change(screen.getByLabelText(/edit display name/i), {
+        target: { value: '19:00 - 04:00 IST' },
+      });
+      fireEvent.change(screen.getByLabelText(/edit duration/i), {
+        target: { value: '540' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+      await waitFor(() => {
+        expect(global.fetch).toHaveBeenCalledWith(
+          '/api/admin/shifts/sh_1900',
+          expect.objectContaining({
+            method: 'PATCH',
+            body: expect.stringContaining('"durationMins":540'),
+          })
+        );
+        expect(onRefresh).toHaveBeenCalledTimes(1);
+      });
+
+      // Delete conflict shows inline error
+      fireEvent.click(screen.getByRole('button', { name: /delete shift shift_1900/i }));
+      await waitFor(() => {
+        expect(screen.getByText(/cannot delete a shift that has existing assignments/i)).toBeInTheDocument();
+      });
+
+      // Delete succeeds
+      fireEvent.click(screen.getByRole('button', { name: /delete shift shift_1900/i }));
+      await waitFor(() => {
+        expect(global.fetch).toHaveBeenCalledWith(
+          '/api/admin/shifts/sh_1900',
+          expect.objectContaining({ method: 'DELETE' })
+        );
+        expect(onRefresh).toHaveBeenCalledTimes(2);
+      });
+    });
   });
 
   describe('ShiftAssignmentModal', () => {

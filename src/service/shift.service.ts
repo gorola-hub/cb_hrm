@@ -2,6 +2,7 @@ import {
   assignShiftInTransaction,
   createShiftRecord,
   deleteEmployeeShiftRecord,
+  deleteShiftRecord,
   findActiveEmployeesForShifts,
   findAllShiftsWithCounts,
   findEmployeeShiftAssignments,
@@ -10,6 +11,7 @@ import {
   findShiftByCode,
   findShiftById,
   findShiftUserById,
+  findShiftWithUsageById,
   updateEmployeeShiftRecord,
   updateShiftRecord,
 } from '@/repository/shift.repository';
@@ -195,6 +197,35 @@ export async function updateShift(
   });
 
   return { success: true as const, shift };
+}
+
+export async function deleteShift(id: string) {
+  const existing = await findShiftWithUsageById(id);
+  if (!existing) {
+    return {
+      success: false as const,
+      error: {
+        code: 'SHIFT_NOT_FOUND',
+        message: 'Shift not found.',
+        status: 404,
+      },
+    };
+  }
+
+  if (existing._count.employeeShifts > 0 || existing._count.attendanceRecords > 0) {
+    return {
+      success: false as const,
+      error: {
+        code: 'SHIFT_IN_USE',
+        message:
+          'Cannot delete a shift that has existing assignments or attendance records. Deactivate it instead.',
+        status: 409,
+      },
+    };
+  }
+
+  await deleteShiftRecord(id);
+  return { success: true as const };
 }
 
 export async function listEmployeeShiftAssignments(filters?: {

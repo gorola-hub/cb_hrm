@@ -3,7 +3,10 @@ import {
   GET as getShiftsHandler,
   POST as createShiftHandler,
 } from '@/app/api/admin/shifts/route';
-import { PATCH as updateShiftHandler } from '@/app/api/admin/shifts/[id]/route';
+import {
+  PATCH as updateShiftHandler,
+  DELETE as deleteShiftHandler,
+} from '@/app/api/admin/shifts/[id]/route';
 import {
   GET as getAssignmentsHandler,
   POST as createAssignmentHandler,
@@ -208,6 +211,60 @@ describe('Phase 9: Admin Shift Master & Assignment API Routes Integration', () =
       { params: Promise.resolve({ id: assignment.id }) }
     );
     expect(delRes.status).toBe(200);
+  });
+
+  it('ADMIN deletes unused shift (200) and receives 409 SHIFT_IN_USE when shift has assignments', async () => {
+    createdShiftCodes.push('SHIFT_ROUTE_DEL');
+
+    const createRes = await createShiftHandler(
+      createRequest('http://localhost:3001/api/admin/shifts', 'POST', {
+        code: 'SHIFT_ROUTE_DEL',
+        displayName: '22:00 - 07:00 IST',
+        startTime: '22:00',
+        durationMins: 540,
+        graceMinutes: 15,
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const { shift } = await createRes.json();
+
+    // Non-admin BROKER gets 403
+    mockUser = { id: brokerId, email: brokerEmail, role: { code: 'BROKER', name: 'Broker' } };
+    const forbiddenDel = await deleteShiftHandler(
+      createRequest(`http://localhost:3001/api/admin/shifts/${shift.id}`, 'DELETE'),
+      { params: Promise.resolve({ id: shift.id }) }
+    );
+    expect(forbiddenDel.status).toBe(403);
+
+    // Assign as ADMIN -> DELETE returns 409 SHIFT_IN_USE
+    mockUser = { id: adminId, email: adminEmail, role: { code: 'ADMIN', name: 'Admin' } };
+    const asgRes = await createAssignmentHandler(
+      createRequest('http://localhost:3001/api/admin/shift-assignments', 'POST', {
+        userId: brokerId,
+        shiftId: shift.id,
+        effectiveFrom: '2026-12-01',
+      })
+    );
+    expect(asgRes.status).toBe(201);
+    const { assignment } = await asgRes.json();
+
+    const conflictDel = await deleteShiftHandler(
+      createRequest(`http://localhost:3001/api/admin/shifts/${shift.id}`, 'DELETE'),
+      { params: Promise.resolve({ id: shift.id }) }
+    );
+    expect(conflictDel.status).toBe(409);
+    expect((await conflictDel.json()).error.code).toBe('SHIFT_IN_USE');
+
+    // Remove assignment -> DELETE succeeds (200)
+    await deleteAssignmentHandler(
+      createRequest(`http://localhost:3001/api/admin/shift-assignments/${assignment.id}`, 'DELETE'),
+      { params: Promise.resolve({ id: assignment.id }) }
+    );
+    const okDel = await deleteShiftHandler(
+      createRequest(`http://localhost:3001/api/admin/shifts/${shift.id}`, 'DELETE'),
+      { params: Promise.resolve({ id: shift.id }) }
+    );
+    expect(okDel.status).toBe(200);
   });
 });
 
