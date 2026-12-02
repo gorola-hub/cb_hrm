@@ -53,3 +53,17 @@ export function getSsoBridgeUrl(user: SsoUserPayload): string {
   return `${cleanBase}/api/auth/sso?token=${encodeURIComponent(token)}`;
 }
 
+/**
+ * Returns the signed CRM SSO redirect URL when the signed-in user has the OWNER role.
+ * Non-OWNER users and incomplete session objects return null.
+ */
+export function getOwnerCrmRedirectUrl(
+  user?: { id?: string; email?: string | null; role?: { code?: string | null } | null } | null
+): string | null {
+  if (user?.role?.code !== 'OWNER' || !user.id || !user.email) {
+    return null;
+  }
+
+  return getSsoBridgeUrl({ id: user.id, email: user.email });
+}
+

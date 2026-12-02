@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { errorResponse, requireAuthenticatedUser } from '@/lib/apiHelpers';
+import { errorResponse, requireLeaveApplicantUser } from '@/lib/apiHelpers';
 import { getISTFinancialYear } from '@/lib/dateUtils';
 import { getMyLeaves, submitLeaveRequest } from '@/service/leave.service';
 
@@ -18,7 +18,7 @@ const submitLeaveSchema = z
 
 export async function GET(request?: Request) {
   try {
-    const { user, response } = await requireAuthenticatedUser();
+    const { user, response } = await requireLeaveApplicantUser();
     if (response || !user) return response!;
 
     const defaultYear = getISTFinancialYear();
@@ -43,7 +43,7 @@ export async function GET(request?: Request) {
 
 export async function POST(request: Request) {
   try {
-    const { user, response } = await requireAuthenticatedUser();
+    const { user, response } = await requireLeaveApplicantUser();
     if (response || !user) return response!;
 
     const body = await request.json().catch(() => null);

@@ -7,6 +7,7 @@ import { usePathname } from 'next/navigation';
 import { useTheme } from '@/components/providers/ThemeProvider';
 import { Bell, ExternalLink, Loader2 } from 'lucide-react';
 import { UserAvatarDropdown } from './UserAvatarDropdown';
+import { EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
 
 interface NavbarUser {
   id: string;
@@ -64,6 +65,9 @@ export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
   const [isOpeningCrm, setIsOpeningCrm] = useState(false);
   const [pendingLeaveCount, setPendingLeaveCount] = useState(initialPendingLeaveCount ?? 0);
   const isAdmin = user.role?.code === 'ADMIN';
+  const canApplyLeave = !EXCLUDED_LEAVE_APPLICANT_ROLES.includes(
+    (user.role?.code?.toUpperCase() ?? '') as (typeof EXCLUDED_LEAVE_APPLICANT_ROLES)[number]
+  );
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -145,16 +149,18 @@ export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
           >
             Dashboard
           </Link>
-          <Link
-            href="/leaves"
-            className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-              pathname === '/leaves'
-                ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-            }`}
-          >
-            Leaves
-          </Link>
+          {canApplyLeave && (
+            <Link
+              href="/leaves"
+              className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
+                pathname === '/leaves'
+                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
+              }`}
+            >
+              Leaves
+            </Link>
+          )}
           {isAdmin && (
             <>
               <Link

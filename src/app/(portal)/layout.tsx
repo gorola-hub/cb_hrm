@@ -4,6 +4,7 @@ import { Navbar } from '@/components/layout/Navbar';
 import { SessionSyncProvider } from '@/components/providers/SessionSyncProvider';
 import { LenisProvider } from '@/components/providers/LenisProvider';
 import { getPendingLeaveCount } from '@/service/leave.service';
+import { getOwnerCrmRedirectUrl } from '@/service/sso.service';
 
 export default async function PortalLayout({
   children,
@@ -14,6 +15,11 @@ export default async function PortalLayout({
 
   if (!session?.user) {
     redirect('/login');
+  }
+
+  const ownerRedirect = getOwnerCrmRedirectUrl(session.user);
+  if (ownerRedirect) {
+    redirect(ownerRedirect);
   }
 
   const pendingLeaveCount =

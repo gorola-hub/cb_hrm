@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { errorResponse, requireAuthenticatedUser } from '@/lib/apiHelpers';
+import { errorResponse, requireLeaveApplicantUser } from '@/lib/apiHelpers';
 import { cancelMyLeave } from '@/service/leave.service';
 
 export async function POST(
@@ -7,7 +7,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { user, response } = await requireAuthenticatedUser();
+    const { user, response } = await requireLeaveApplicantUser();
     if (response || !user) return response!;
 
     const { id } = await context.params;

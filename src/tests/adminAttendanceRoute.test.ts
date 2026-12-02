@@ -223,5 +223,40 @@ describe('Admin Attendance Command Center API Routes Integration', () => {
     const updated = await prisma.attendanceRecord.findUnique({ where: { id: rec.id } });
     expect(updated?.status).toBe('ANOMALY_STALE');
   });
+
+  it('GET /api/admin/attendance defaults to BROKER, supports multi-select roleCodes, excludes ADMIN/OWNER, and rejects ADMIN/OWNER filters (400)', async () => {
+    const defaultRes = await getAdminAttendanceHandler(
+      createRequest('http://localhost:3001/api/admin/attendance?date=2026-11-26')
+    );
+    expect(defaultRes.status).toBe(200);
+    const defaultJson = await defaultRes.json();
+    const roleMetaCodes = defaultJson.data.filtersMeta.roles.map((r: { code: string }) => r.code);
+    expect(roleMetaCodes).not.toContain('ADMIN');
+    expect(roleMetaCodes).not.toContain('OWNER');
+    expect(
+      defaultJson.data.roster.every(
+        (entry: { user: { role: { code: string } } }) => entry.user.role.code === 'BROKER'
+      )
+    ).toBe(true);
+
+    const multiRes = await getAdminAttendanceHandler(
+      createRequest(
+        'http://localhost:3001/api/admin/attendance?date=2026-11-26&roleCodes=BROKER,ACCOUNTANT'
+      )
+    );
+    expect(multiRes.status).toBe(200);
+
+    const badAdminRes = await getAdminAttendanceHandler(
+      createRequest('http://localhost:3001/api/admin/attendance?date=2026-11-26&roleCodes=ADMIN')
+    );
+    expect(badAdminRes.status).toBe(400);
+
+    const badOwnerRes = await getAdminAttendanceHandler(
+      createRequest(
+        'http://localhost:3001/api/admin/attendance?date=2026-11-26&roleCodes=BROKER,OWNER'
+      )
+    );
+    expect(badOwnerRes.status).toBe(400);
+  });
 });
 

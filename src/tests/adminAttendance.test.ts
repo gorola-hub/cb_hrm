@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import {
   markStaleShifts,
   getLiveRoster,
@@ -10,31 +10,53 @@ import { prisma } from '@/lib/prisma';
 describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
   let brokerId: string;
   let adminId: string;
+  const broker2Id = 'usr_adm_test_broker2';
+  const accountantId = 'usr_adm_test_acct';
+  const ownerId = 'usr_adm_test_owner';
+  let createdAcctRole = false;
+  let createdOwnerRole = false;
 
   async function cleanup() {
-    if (brokerId) {
+    const userIds = [brokerId, adminId, broker2Id, accountantId, ownerId].filter(Boolean);
+    if (userIds.length > 0) {
       await prisma.attendanceAuditLog.deleteMany({
-        where: { attendanceRecord: { userId: brokerId } },
+        where: { attendanceRecord: { userId: { in: userIds } } },
       });
       await prisma.breakRecord.deleteMany({
-        where: { attendanceRecord: { userId: brokerId } },
+        where: { attendanceRecord: { userId: { in: userIds } } },
       });
       await prisma.attendanceRecord.deleteMany({
-        where: { userId: brokerId },
-      });
-    }
-    if (adminId) {
-      await prisma.attendanceAuditLog.deleteMany({
-        where: { attendanceRecord: { userId: adminId } },
-      });
-      await prisma.breakRecord.deleteMany({
-        where: { attendanceRecord: { userId: adminId } },
-      });
-      await prisma.attendanceRecord.deleteMany({
-        where: { userId: adminId },
+        where: { userId: { in: userIds } },
       });
     }
   }
+
+  beforeAll(async () => {
+    const brokerRole = await prisma.role.findFirstOrThrow({ where: { code: 'BROKER' } });
+    let acctRole = await prisma.role.findFirst({ where: { code: 'ACCOUNTANT' } });
+    if (!acctRole) {
+      acctRole = await prisma.role.create({
+        data: { id: 'role_adm_test_acct', code: 'ACCOUNTANT', name: 'Accountant' },
+      });
+      createdAcctRole = true;
+    }
+    let ownerRole = await prisma.role.findFirst({ where: { code: 'OWNER' } });
+    if (!ownerRole) {
+      ownerRole = await prisma.role.create({
+        data: { id: 'role_adm_test_owner', code: 'OWNER', name: 'Owner' },
+      });
+      createdOwnerRole = true;
+    }
+
+    await prisma.$executeRaw`
+      INSERT INTO "users" ("id", "name", "email", "passwordHash", "roleId", "isActive", "createdAt", "updatedAt")
+      VALUES
+        (${broker2Id}, 'Second Test Broker', 'broker2.adm.test@capitalbridgelogistics.com', 'hash', ${brokerRole.id}, true, NOW(), NOW()),
+        (${accountantId}, 'Test Accountant', 'acct.adm.test@capitalbridgelogistics.com', 'hash', ${acctRole.id}, true, NOW(), NOW()),
+        (${ownerId}, 'Test Owner', 'owner.adm.test@capitalbridgelogistics.com', 'hash', ${ownerRole.id}, true, NOW(), NOW())
+      ON CONFLICT ("id") DO NOTHING
+    `;
+  });
 
   beforeEach(async () => {
     const broker = await prisma.user.findFirst({
@@ -51,6 +73,21 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
 
   afterAll(async () => {
     await cleanup();
+    await prisma.employeeShift.deleteMany({
+      where: { userId: { in: [broker2Id, accountantId, ownerId] } },
+    });
+    await prisma.leaveBalance.deleteMany({
+      where: { userId: { in: [broker2Id, accountantId, ownerId] } },
+    });
+    await prisma.$executeRaw`
+      DELETE FROM "users" WHERE "id" IN (${broker2Id}, ${accountantId}, ${ownerId})
+    `;
+    if (createdAcctRole) {
+      await prisma.role.deleteMany({ where: { id: 'role_adm_test_acct' } });
+    }
+    if (createdOwnerRole) {
+      await prisma.role.deleteMany({ where: { id: 'role_adm_test_owner' } });
+    }
     await prisma.$disconnect();
   });
 
@@ -113,10 +150,10 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
       },
     });
 
-    // Admin is on Approved Leave
+    // Second broker is on Approved Leave
     await prisma.attendanceRecord.create({
       data: {
-        userId: adminId,
+        userId: broker2Id,
         workDate,
         firstPunchIn: new Date('2026-11-25T18:30:00.000Z'),
         status: 'LV',
@@ -279,21 +316,29 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
   });
 
   it('defaults unassigned employees to SHIFT_1830 in getLiveRoster and regularizeAttendance while honoring explicit assignments', async () => {
-    await prisma.employeeShift.deleteMany({ where: { userId: adminId } });
-
     const shift1830 = await prisma.shift.findUniqueOrThrow({ where: { code: 'SHIFT_1830' } });
+    const shift1900 = await prisma.shift.findUniqueOrThrow({ where: { code: 'SHIFT_1900' } });
+
+    await prisma.employeeShift.deleteMany({ where: { userId: { in: [brokerId, broker2Id] } } });
+    await prisma.employeeShift.create({
+      data: {
+        userId: brokerId,
+        shiftId: shift1900.id,
+        effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+      },
+    });
 
     const rosterRes = await getLiveRoster({ date: '2026-11-26' });
-    const adminEntry = rosterRes.roster.find((r) => r.user.id === adminId);
+    const broker2Entry = rosterRes.roster.find((r) => r.user.id === broker2Id);
     const brokerEntry = rosterRes.roster.find((r) => r.user.id === brokerId);
 
-    expect(adminEntry?.assignedShift?.code).toBe('SHIFT_1830');
+    expect(broker2Entry?.assignedShift?.code).toBe('SHIFT_1830');
     expect(brokerEntry?.assignedShift?.code).toBe('SHIFT_1900');
 
     // Regularizing an unassigned employee uses SHIFT_1830 (18:30 IST start)
     // 18:55 IST (13:25 UTC) -> 25 mins late relative to 18:30 IST
     const reg = await regularizeAttendance(adminId, {
-      userId: adminId,
+      userId: broker2Id,
       workDate: '2026-11-26',
       firstPunchIn: '2026-11-26T13:25:00.000Z',
       lastPunchOut: '2026-11-26T22:25:00.000Z',
@@ -305,6 +350,67 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
       expect(reg.record.isLate).toBe(true);
       expect(reg.record.lateMinutes).toBe(25);
     }
+  });
+
+  it('excludes ADMIN and OWNER from roster, filtersMeta.roles, and KPIs; defaults strictly to BROKER and supports multi-role filter', async () => {
+    const workDate = '2026-11-26';
+
+    await prisma.attendanceRecord.createMany({
+      data: [
+        {
+          userId: accountantId,
+          workDate,
+          firstPunchIn: new Date('2026-11-26T13:30:00.000Z'),
+          status: 'LV',
+        },
+        {
+          userId: adminId,
+          workDate,
+          firstPunchIn: new Date('2026-11-26T13:30:00.000Z'),
+          status: 'IN_PROGRESS',
+        },
+        {
+          userId: ownerId,
+          workDate,
+          firstPunchIn: new Date('2026-11-26T13:30:00.000Z'),
+          status: 'IN_PROGRESS',
+        },
+      ],
+    });
+
+    // 1. Default call (no roleCodes) returns ONLY BROKER — excludes ACCOUNTANT, ADMIN, OWNER
+    const defaultRes = await getLiveRoster({ date: workDate });
+    const metaCodes = defaultRes.filtersMeta.roles.map((r) => r.code);
+    expect(metaCodes).not.toContain('ADMIN');
+    expect(metaCodes).not.toContain('OWNER');
+    expect(metaCodes).toContain('BROKER');
+    expect(metaCodes).toContain('ACCOUNTANT');
+
+    expect(defaultRes.roster.every((r) => r.user.role.code === 'BROKER')).toBe(true);
+    expect(defaultRes.roster.some((r) => r.user.id === accountantId)).toBe(false);
+    expect(defaultRes.roster.some((r) => r.user.id === adminId)).toBe(false);
+    expect(defaultRes.roster.some((r) => r.user.id === ownerId)).toBe(false);
+    expect(defaultRes.kpis.onLeaveCount).toBe(0);
+    expect(defaultRes.kpis.onShiftCount).toBe(0);
+
+    // 2. Multi-role ['BROKER', 'ACCOUNTANT'] includes both without ADMIN/OWNER
+    const multiRes = await getLiveRoster({
+      date: workDate,
+      roleCodes: ['BROKER', 'ACCOUNTANT'],
+    });
+    expect(multiRes.roster.some((r) => r.user.id === brokerId)).toBe(true);
+    expect(multiRes.roster.some((r) => r.user.id === accountantId)).toBe(true);
+    expect(multiRes.roster.some((r) => r.user.id === adminId)).toBe(false);
+    expect(multiRes.roster.some((r) => r.user.id === ownerId)).toBe(false);
+    expect(multiRes.kpis.onLeaveCount).toBe(1);
+
+    // 3. Guard: explicitly passing ADMIN or OWNER is rejected
+    await expect(
+      getLiveRoster({ date: workDate, roleCodes: ['ADMIN'] })
+    ).rejects.toThrow(/admin|owner|forbidden|invalid/i);
+    await expect(
+      getLiveRoster({ date: workDate, roleCodes: ['BROKER', 'OWNER'] })
+    ).rejects.toThrow(/admin|owner|forbidden|invalid/i);
   });
 });
 

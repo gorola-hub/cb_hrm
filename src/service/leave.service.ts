@@ -8,6 +8,7 @@ import {
   findLeaveById,
   findLeavesByUserId,
   findOverlappingLeaves,
+  findUserRoleCodeById,
   rejectLeaveRequest as repoRejectLeaveRequest,
 } from '@/repository/leave.repository';
 import { findLeaveTypeByCode, findLeaveTypeById } from '@/repository/leaveType.repository';
@@ -16,6 +17,7 @@ import {
   getEmployeeLeaveBalances,
   getEmployeeLeaveBalancesWithMeta,
 } from '@/service/leaveBalance.service';
+import { EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
 import { getISTFinancialYear } from '@/lib/dateUtils';
 
 export type LeaveRecordWithUsers = Awaited<ReturnType<typeof findLeavesByUserId>>[number];
@@ -63,7 +65,7 @@ export function calculateWorkingDays(startDate: string, endDate: string): number
 }
 
 /**
- * Submits a new leave application for an employee after validating dates, reason, type, overlaps, and balances.
+ * Submits a new leave application for an employee after validating role eligibility, dates, reason, type, overlaps, and balances.
  */
 export async function submitLeaveRequest(
   userId: string,
@@ -75,6 +77,22 @@ export async function submitLeaveRequest(
     reason: string;
   }
 ): Promise<LeaveServiceResult> {
+  const roleCode = (await findUserRoleCodeById(userId))?.toUpperCase() ?? '';
+  if (
+    EXCLUDED_LEAVE_APPLICANT_ROLES.includes(
+      roleCode as (typeof EXCLUDED_LEAVE_APPLICANT_ROLES)[number]
+    )
+  ) {
+    return {
+      success: false,
+      error: {
+        code: 'AUTH_FORBIDDEN',
+        message: 'Personal leave requests are disabled for this role.',
+        status: 403,
+      },
+    };
+  }
+
   const trimmedReason = (input.reason ?? '').trim();
   if (!trimmedReason) {
     return {
@@ -206,6 +224,22 @@ export async function getMyLeaves(
  * Cancels an employee's own PENDING leave request.
  */
 export async function cancelMyLeave(userId: string, leaveId: string): Promise<LeaveServiceResult> {
+  const roleCode = (await findUserRoleCodeById(userId))?.toUpperCase() ?? '';
+  if (
+    EXCLUDED_LEAVE_APPLICANT_ROLES.includes(
+      roleCode as (typeof EXCLUDED_LEAVE_APPLICANT_ROLES)[number]
+    )
+  ) {
+    return {
+      success: false,
+      error: {
+        code: 'AUTH_FORBIDDEN',
+        message: 'Personal leave requests are disabled for this role.',
+        status: 403,
+      },
+    };
+  }
+
   const existing = await findLeaveById(leaveId);
   if (!existing || existing.userId !== userId) {
     return {

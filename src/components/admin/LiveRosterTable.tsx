@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_ROSTER_ROLES, EXCLUDED_ROSTER_ROLES } from '@/lib/constants';
 import {
   Activity,
   AlertTriangle,
@@ -116,7 +117,9 @@ function getLiveBadge(entry: RosterEntryItem) {
 export function LiveRosterTable() {
   const [workDate, setWorkDate] = useState(getDefaultISTDate);
   const [shiftId, setShiftId] = useState('');
-  const [roleCode, setRoleCode] = useState('');
+  const [selectedRoles, setSelectedRoles] = useState<string[]>([...DEFAULT_ROSTER_ROLES]);
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const roleDropdownRef = useRef<HTMLDivElement>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [search, setSearch] = useState('');
 
@@ -138,13 +141,75 @@ export function LiveRosterTable() {
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const selectableRoles = useMemo(
+    () =>
+      filtersMeta.roles.filter(
+        (r) =>
+          !EXCLUDED_ROSTER_ROLES.includes(
+            r.code.toUpperCase() as (typeof EXCLUDED_ROSTER_ROLES)[number]
+          )
+      ),
+    [filtersMeta.roles]
+  );
+
+  const selectedRoleSummary = useMemo(() => {
+    if (selectedRoles.length === 0) return 'No role selected';
+    if (selectedRoles.length <= 2) {
+      return selectedRoles
+        .map((code) => selectableRoles.find((r) => r.code === code)?.name ?? code)
+        .join(', ');
+    }
+    return `${selectedRoles.length} roles selected`;
+  }, [selectedRoles, selectableRoles]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (roleDropdownRef.current && !roleDropdownRef.current.contains(event.target as Node)) {
+        setRoleMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const toggleRole = (code: string) => {
+    const normalized = code.toUpperCase();
+    if (EXCLUDED_ROSTER_ROLES.includes(normalized as (typeof EXCLUDED_ROSTER_ROLES)[number])) {
+      return;
+    }
+    setSelectedRoles((prev) =>
+      prev.includes(normalized) ? prev.filter((item) => item !== normalized) : [...prev, normalized]
+    );
+  };
+
   const fetchRoster = useCallback(async () => {
+    if (selectedRoles.length === 0) {
+      setLoading(false);
+      setError(null);
+      setRoster([]);
+      setKpis((prev) =>
+        prev
+          ? {
+              totalEmployees: 0,
+              onShiftCount: 0,
+              onBreakCount: 0,
+              lateCount: 0,
+              onLeaveCount: 0,
+              staleCount: 0,
+              completedCount: 0,
+              offlineCount: 0,
+            }
+          : prev
+      );
+      return;
+    }
+
     try {
       setLoading(true);
       setError(null);
       const params = new URLSearchParams({ date: workDate });
       if (shiftId) params.set('shiftId', shiftId);
-      if (roleCode) params.set('roleCode', roleCode);
+      params.set('roleCodes', selectedRoles.join(','));
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
       if (search.trim()) params.set('search', search.trim());
 
@@ -164,7 +229,7 @@ export function LiveRosterTable() {
     } finally {
       setLoading(false);
     }
-  }, [workDate, shiftId, roleCode, statusFilter, search]);
+  }, [workDate, shiftId, selectedRoles, statusFilter, search]);
 
   useEffect(() => {
     fetchRoster();
@@ -264,26 +329,70 @@ export function LiveRosterTable() {
             </select>
           </div>
 
-          <div>
-            <label
-              htmlFor="roster-role"
+          <div ref={roleDropdownRef} className="relative">
+            <span
+              id="roster-role-label"
               className="block text-[11px] font-semibold uppercase text-muted-foreground mb-1 font-serif"
             >
               Department / Role
-            </label>
-            <select
+            </span>
+            <button
               id="roster-role"
-              value={roleCode}
-              onChange={(e) => setRoleCode(e.target.value)}
-              className="w-full rounded-xl bg-secondary border border-border px-3 py-2 text-xs text-foreground"
+              type="button"
+              aria-label={`Department / Role: ${selectedRoleSummary}`}
+              aria-expanded={roleMenuOpen}
+              onClick={() => setRoleMenuOpen((prev) => !prev)}
+              className="w-full rounded-xl bg-secondary border border-border px-3 py-2 text-xs text-foreground flex items-center justify-between gap-2 cursor-pointer"
             >
-              <option value="">All Roles</option>
-              {filtersMeta.roles.map((r) => (
-                <option key={r.code} value={r.code}>
-                  {r.name} ({r.code})
-                </option>
-              ))}
-            </select>
+              <span className="truncate">{selectedRoleSummary}</span>
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+            </button>
+
+            {roleMenuOpen && (
+              <div className="absolute left-0 right-0 mt-1 z-30 rounded-xl bg-card border border-border shadow-xl p-2 space-y-2">
+                <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRoles([...DEFAULT_ROSTER_ROLES])}
+                    className="text-[11px] font-semibold text-amber-700 dark:text-[#ffd700] hover:underline cursor-pointer"
+                  >
+                    Default (Broker)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedRoles(selectableRoles.map((r) => r.code.toUpperCase()))
+                    }
+                    className="text-[11px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    Select All
+                  </button>
+                </div>
+
+                <div className="max-h-48 overflow-y-auto space-y-1">
+                  {selectableRoles.map((r) => {
+                    const code = r.code.toUpperCase();
+                    const checked = selectedRoles.includes(code);
+                    return (
+                      <label
+                        key={r.code}
+                        className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-secondary/70 text-xs text-foreground cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleRole(code)}
+                          className="rounded border-border accent-amber-600"
+                        />
+                        <span>
+                          {r.name} ({r.code})
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div>
@@ -345,6 +454,19 @@ export function LiveRosterTable() {
           <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="w-4 h-4 animate-spin text-amber-700 dark:text-[#ffd700]" />
             <span>Loading live company roster...</span>
+          </div>
+        ) : selectedRoles.length === 0 ? (
+          <div className="py-12 flex flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground font-serif">
+            <p>
+              No department/role selected. Select at least one department/role to view attendance.
+            </p>
+            <button
+              type="button"
+              onClick={() => setSelectedRoles([...DEFAULT_ROSTER_ROLES])}
+              className="px-4 py-1.5 rounded-full text-xs font-bold bg-zinc-900 text-[#ffd700] border border-amber-400/60 hover:bg-zinc-800 cursor-pointer"
+            >
+              Reset to Broker
+            </button>
           </div>
         ) : roster.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground font-serif">

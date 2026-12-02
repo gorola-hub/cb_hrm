@@ -42,6 +42,24 @@ export function LoginForm() {
         }
         setIsLoading(false);
       } else {
+        let isOwner = false;
+        try {
+          const sessionRes = await fetch('/api/auth/session', { cache: 'no-store' });
+          if (sessionRes.ok) {
+            const sessionData = (await sessionRes.json()) as {
+              user?: { role?: { code?: string } };
+            };
+            isOwner = sessionData?.user?.role?.code === 'OWNER';
+          }
+        } catch {
+          // Fall back to SPA navigation when session endpoint is unavailable
+        }
+
+        if (isOwner) {
+          window.location.assign(callbackUrl);
+          return;
+        }
+
         router.push(callbackUrl);
         router.refresh();
       }

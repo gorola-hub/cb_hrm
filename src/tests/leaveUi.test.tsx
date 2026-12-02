@@ -59,7 +59,7 @@ describe('Phase 7.5 Leave Management & Dynamic Config UI Components', () => {
       expect(screen.queryByRole('link', { name: /leave approvals/i })).toBeNull();
     });
 
-    it('shows Admin Leave Approvals link with pending count badge for ADMIN', () => {
+    it('shows Admin Leave Approvals link with pending count badge for ADMIN and hides personal Leaves link', () => {
       render(
         <Navbar
           user={{ ...baseUser, role: { code: 'ADMIN', name: 'Admin' } }}
@@ -69,6 +69,20 @@ describe('Phase 7.5 Leave Management & Dynamic Config UI Components', () => {
       const adminLink = screen.getByRole('link', { name: /leave approvals/i });
       expect(adminLink).toHaveAttribute('href', '/admin/leaves');
       expect(adminLink.textContent).toContain('4');
+      expect(screen.queryByRole('link', { name: /^leaves$/i })).toBeNull();
+    });
+
+    it('hides personal Leaves link and admin links for OWNER', () => {
+      render(
+        <Navbar
+          user={{ ...baseUser, role: { code: 'OWNER', name: 'Owner' } }}
+          initialPendingLeaveCount={4}
+        />
+      );
+      expect(screen.queryByRole('link', { name: /^leaves$/i })).toBeNull();
+      expect(screen.queryByRole('link', { name: /leave approvals/i })).toBeNull();
+      expect(screen.queryByRole('link', { name: /^attendance$/i })).toBeNull();
+      expect(screen.queryByRole('link', { name: /^shifts$/i })).toBeNull();
     });
   });
 

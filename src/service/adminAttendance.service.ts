@@ -1,5 +1,5 @@
 import { AttendanceStatus, BreakRecord, Prisma, Shift } from '@prisma/client';
-import { DEFAULT_SHIFT_CODE } from '@/lib/constants';
+import { DEFAULT_ROSTER_ROLES, DEFAULT_SHIFT_CODE, EXCLUDED_ROSTER_ROLES } from '@/lib/constants';
 import {
   evaluateAttendanceStatus,
   evaluateShiftTimeliness,
@@ -78,10 +78,18 @@ export interface LiveRosterFilters {
   date?: string;
   shiftId?: string;
   roleCode?: string;
+  roleCodes?: string[];
   designationCode?: string;
   status?: string;
   search?: string;
   referenceTime?: Date;
+}
+
+export class DisallowedRosterRoleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DisallowedRosterRoleError';
+  }
 }
 
 /**
@@ -106,6 +114,26 @@ export async function markStaleShifts(referenceTime: Date = new Date()) {
  * Builds the company-wide attendance roster, KPI counts, and filter metadata for a given IST date.
  */
 export async function getLiveRoster(filters: LiveRosterFilters = {}) {
+  const rawRequestedRoles =
+    filters.roleCodes !== undefined
+      ? filters.roleCodes
+      : filters.roleCode
+        ? [filters.roleCode]
+        : [...DEFAULT_ROSTER_ROLES];
+
+  const selectedRoles = Array.from(
+    new Set(rawRequestedRoles.map((code) => code.trim().toUpperCase()).filter(Boolean))
+  );
+
+  const disallowedRoles = selectedRoles.filter((code) =>
+    EXCLUDED_ROSTER_ROLES.includes(code as (typeof EXCLUDED_ROSTER_ROLES)[number])
+  );
+  if (disallowedRoles.length > 0) {
+    throw new DisallowedRosterRoleError(
+      `ADMIN and OWNER roles cannot be filtered in attendance roster (received: ${disallowedRoles.join(', ')}).`
+    );
+  }
+
   const referenceTime = filters.referenceTime ?? new Date();
   const workDate =
     filters.date && DATE_PATTERN.test(filters.date) ? filters.date : getISTDateString(referenceTime);
@@ -119,6 +147,14 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
   const dayOfWeek = new Date(`${workDate}T12:00:00.000Z`).getUTCDay();
   const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
 
+  const roleScopedUsers = snapshot.users.filter((user) => {
+    const code = user.role.code.toUpperCase();
+    if (EXCLUDED_ROSTER_ROLES.includes(code as (typeof EXCLUDED_ROSTER_ROLES)[number])) {
+      return false;
+    }
+    return selectedRoles.includes(code);
+  });
+
   const recordByUserId = new Map(snapshot.records.map((r) => [r.userId, r]));
   const shiftByUserId = new Map<string, Shift>();
   for (const assignment of snapshot.shiftAssignments) {
@@ -129,7 +165,7 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
   const defaultShift = snapshot.shifts.find((s) => s.code === DEFAULT_SHIFT_CODE) ?? null;
 
   const kpis: LiveRosterKpis = {
-    totalEmployees: snapshot.users.length,
+    totalEmployees: roleScopedUsers.length,
     onShiftCount: 0,
     onBreakCount: 0,
     lateCount: 0,
@@ -139,7 +175,7 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
     offlineCount: 0,
   };
 
-  const fullRoster: LiveRosterEntry[] = snapshot.users.map((user) => {
+  const fullRoster: LiveRosterEntry[] = roleScopedUsers.map((user) => {
     const rec = recordByUserId.get(user.id) ?? null;
     const assignedShift = rec?.shift ?? shiftByUserId.get(user.id) ?? defaultShift;
     const breaks = rec?.breaks ?? [];
@@ -207,9 +243,6 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
     if (filters.shiftId && entry.assignedShift?.id !== filters.shiftId) {
       return false;
     }
-    if (filters.roleCode && entry.user.role.code !== filters.roleCode) {
-      return false;
-    }
     if (filters.designationCode && entry.user.designation?.code !== filters.designationCode) {
       return false;
     }
@@ -250,7 +283,12 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
     roster: filteredRoster,
     filtersMeta: {
       shifts: snapshot.shifts,
-      roles: snapshot.roles,
+      roles: snapshot.roles.filter(
+        (r) =>
+          !EXCLUDED_ROSTER_ROLES.includes(
+            r.code.toUpperCase() as (typeof EXCLUDED_ROSTER_ROLES)[number]
+          )
+      ),
       designations: snapshot.designations,
     },
   };

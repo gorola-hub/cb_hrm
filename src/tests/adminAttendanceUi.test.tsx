@@ -174,6 +174,68 @@ describe('Phase 8 Admin Attendance Command Center UI Components', () => {
       fireEvent.click(screen.getByRole('button', { name: /view breaks \(1\)/i }));
       expect(screen.getByText(/break #1/i)).toBeInTheDocument();
     });
+
+    it('renders multi-select Department / Role filter defaulting strictly to BROKER, excludes ADMIN/OWNER, supports selecting Accountant, and handles 0-selected empty prompt', async () => {
+      const multiMetaResponse = {
+        ...sampleRosterResponse,
+        data: {
+          ...sampleRosterResponse.data,
+          filtersMeta: {
+            ...sampleRosterResponse.data.filtersMeta,
+            roles: [
+              { code: 'BROKER', name: 'Broker' },
+              { code: 'ACCOUNTANT', name: 'Accountant' },
+            ],
+          },
+        },
+      };
+
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(multiMetaResponse),
+      });
+      global.fetch = fetchMock;
+
+      render(<LiveRosterTable />);
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalled();
+      });
+
+      const firstUrl = String(fetchMock.mock.calls[0][0]);
+      expect(firstUrl).toContain('roleCodes=BROKER');
+      expect(firstUrl).not.toContain('ACCOUNTANT');
+
+      // Open multi-select dropdown
+      fireEvent.click(screen.getByRole('button', { name: /department \/ role/i }));
+
+      const brokerCb = screen.getByRole('checkbox', { name: /broker/i }) as HTMLInputElement;
+      const acctCb = screen.getByRole('checkbox', { name: /accountant/i }) as HTMLInputElement;
+      expect(brokerCb.checked).toBe(true);
+      expect(acctCb.checked).toBe(false);
+      expect(screen.queryByRole('checkbox', { name: /^admin$/i })).toBeNull();
+      expect(screen.queryByRole('checkbox', { name: /^owner$/i })).toBeNull();
+
+      // Select Accountant as well -> fetches ?...&roleCodes=BROKER,ACCOUNTANT
+      fireEvent.click(acctCb);
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some((call) => String(call[0]).includes('roleCodes=BROKER%2CACCOUNTANT'))
+        ).toBe(true);
+      });
+
+      // Uncheck both -> shows empty selection prompt with Reset to Broker button
+      fireEvent.click(screen.getByRole('checkbox', { name: /broker/i }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /accountant/i }));
+
+      expect(screen.getByText(/no department\/role selected/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /reset to broker/i }));
+
+      await waitFor(() => {
+        const lastUrl = String(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0]);
+        expect(lastUrl).toContain('roleCodes=BROKER');
+      });
+    });
   });
 
   describe('AttendanceEditModal', () => {

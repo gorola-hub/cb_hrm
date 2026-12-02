@@ -433,4 +433,35 @@ describe('Leave Management & Dynamic Types/Balances API Routes Integration', () 
     expect(okJson.leave.status).toBe('REJECTED');
     expect(okJson.leave.adminNotes).toBe('Peak freight volume day');
   });
+
+  it('rejects ADMIN and OWNER on personal /api/leaves and /api/leaves/[id]/cancel with 403 AUTH_FORBIDDEN', async () => {
+    for (const role of [
+      { code: 'ADMIN', name: 'Admin' },
+      { code: 'OWNER', name: 'Owner' },
+    ]) {
+      mockUser = { id: adminId, email: adminEmail, role };
+
+      const getRes = await getMyLeavesHandler(createRequest('http://localhost:3001/api/leaves'));
+      expect(getRes.status).toBe(403);
+      expect((await getRes.json()).error.code).toBe('AUTH_FORBIDDEN');
+
+      const postRes = await submitLeaveHandler(
+        createRequest('http://localhost:3001/api/leaves', 'POST', {
+          leaveTypeCode: 'PAID',
+          startDate: '2026-12-11',
+          endDate: '2026-12-11',
+          reason: 'Should be blocked',
+        })
+      );
+      expect(postRes.status).toBe(403);
+      expect((await postRes.json()).error.code).toBe('AUTH_FORBIDDEN');
+
+      const cancelRes = await cancelLeaveHandler(
+        createRequest('http://localhost:3001/api/leaves/fake-id/cancel', 'POST'),
+        { params: Promise.resolve({ id: 'fake-id' }) }
+      );
+      expect(cancelRes.status).toBe(403);
+      expect((await cancelRes.json()).error.code).toBe('AUTH_FORBIDDEN');
+    }
+  });
 });

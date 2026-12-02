@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { DEFAULT_SHIFT_CODE } from '@/lib/constants';
+import { DEFAULT_SHIFT_CODE, EXCLUDED_ROSTER_ROLES } from '@/lib/constants';
 import { AttendanceStatus, Prisma } from '@prisma/client';
 
 const attendanceWithRelations = {
@@ -47,7 +47,12 @@ export async function findRosterSnapshotForDate(workDate: string) {
 
   const [users, records, shiftAssignments, shifts, roles, designations] = await Promise.all([
     prisma.user.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        role: {
+          code: { notIn: [...EXCLUDED_ROSTER_ROLES] },
+        },
+      },
       select: {
         id: true,
         name: true,
@@ -80,6 +85,9 @@ export async function findRosterSnapshotForDate(workDate: string) {
       orderBy: { startTime: 'asc' },
     }),
     prisma.role.findMany({
+      where: {
+        code: { notIn: [...EXCLUDED_ROSTER_ROLES] },
+      },
       select: { code: true, name: true },
       orderBy: { name: 'asc' },
     }),

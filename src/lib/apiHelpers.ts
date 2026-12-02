@@ -1,3 +1,4 @@
+import { EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 
@@ -33,6 +34,33 @@ export async function requireAdminUser() {
       response: errorResponse(
         'AUTH_FORBIDDEN',
         'Administrator privileges are required to perform this action.',
+        403
+      ),
+    };
+  }
+  return { user, response: null };
+}
+
+/**
+ * Ensures the signed-in user is permitted to view or submit personal leave requests.
+ * Administrative and executive oversight roles (ADMIN, OWNER) are blocked at the API boundary.
+ */
+export async function requireLeaveApplicantUser() {
+  const { user, response } = await requireAuthenticatedUser();
+  if (response || !user) {
+    return { user: null, response };
+  }
+  const roleCode = user.role?.code?.toUpperCase() ?? '';
+  if (
+    EXCLUDED_LEAVE_APPLICANT_ROLES.includes(
+      roleCode as (typeof EXCLUDED_LEAVE_APPLICANT_ROLES)[number]
+    )
+  ) {
+    return {
+      user: null,
+      response: errorResponse(
+        'AUTH_FORBIDDEN',
+        'Personal leave requests are disabled for this role.',
         403
       ),
     };

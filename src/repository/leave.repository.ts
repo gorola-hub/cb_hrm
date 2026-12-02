@@ -204,3 +204,15 @@ export async function rejectLeaveRequest(id: string, adminId: string, adminNotes
     include: leaveInclude,
   });
 }
+
+export async function findUserRoleCodeById(userId: string): Promise<string | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      role: {
+        select: { code: true },
+      },
+    },
+  });
+  return user?.role?.code ?? null;
+}
