@@ -1,5 +1,10 @@
 import { AttendanceStatus, BreakRecord, Prisma, Shift } from '@prisma/client';
-import { DEFAULT_ROSTER_ROLES, DEFAULT_SHIFT_CODE, EXCLUDED_ROSTER_ROLES } from '@/lib/constants';
+import {
+  DEFAULT_ROSTER_ROLES,
+  DEFAULT_SHIFT_CODE,
+  DEFAULT_SHIFT_ELIGIBLE_ROLES,
+  EXCLUDED_ROSTER_ROLES,
+} from '@/lib/constants';
 import {
   evaluateAttendanceStatus,
   evaluateShiftTimeliness,
@@ -177,7 +182,11 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
 
   const fullRoster: LiveRosterEntry[] = roleScopedUsers.map((user) => {
     const rec = recordByUserId.get(user.id) ?? null;
-    const assignedShift = rec?.shift ?? shiftByUserId.get(user.id) ?? defaultShift;
+    const isDefaultEligible = DEFAULT_SHIFT_ELIGIBLE_ROLES.includes(
+      user.role.code.toUpperCase() as (typeof DEFAULT_SHIFT_ELIGIBLE_ROLES)[number]
+    );
+    const assignedShift =
+      rec?.shift ?? shiftByUserId.get(user.id) ?? (isDefaultEligible ? defaultShift : null);
     const breaks = rec?.breaks ?? [];
     const activeBreak = breaks.find((b) => b.breakEnd === null) ?? null;
 

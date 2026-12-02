@@ -266,5 +266,80 @@ describe('Phase 9: Admin Shift Master & Assignment API Routes Integration', () =
     );
     expect(okDel.status).toBe(200);
   });
+
+  it('excludes OWNER from GET /api/admin/shift-assignments employees while keeping ACCOUNTANT, and blocks POST to OWNER with 403', async () => {
+    let acctRole = await prisma.role.findFirst({ where: { code: 'ACCOUNTANT' } });
+    let createdAcctRole = false;
+    if (!acctRole) {
+      acctRole = await prisma.role.create({
+        data: { id: 'role_shf_rt_acct', code: 'ACCOUNTANT', name: 'Accountant' },
+      });
+      createdAcctRole = true;
+    }
+
+    let ownerRole = await prisma.role.findFirst({ where: { code: 'OWNER' } });
+    let createdOwnerRole = false;
+    if (!ownerRole) {
+      ownerRole = await prisma.role.create({
+        data: { id: 'role_shf_rt_owner', code: 'OWNER', name: 'Owner' },
+      });
+      createdOwnerRole = true;
+    }
+
+    const acctUserId = 'usr_shf_rt_acct';
+    const ownerUserId = 'usr_shf_rt_owner';
+
+    await prisma.$executeRaw`
+      INSERT INTO "users" ("id", "name", "email", "passwordHash", "roleId", "isActive", "createdAt", "updatedAt")
+      VALUES
+        (${acctUserId}, 'Route Test Accountant', 'acct.shf.rt@capitalbridgelogistics.com', 'hash', ${acctRole.id}, true, NOW(), NOW()),
+        (${ownerUserId}, 'Route Test Owner', 'owner.shf.rt@capitalbridgelogistics.com', 'hash', ${ownerRole.id}, true, NOW(), NOW())
+      ON CONFLICT ("id") DO NOTHING
+    `;
+
+    try {
+      const snapRes = await getAssignmentsHandler(
+        createRequest('http://localhost:3001/api/admin/shift-assignments')
+      );
+      expect(snapRes.status).toBe(200);
+      const snapJson = await snapRes.json();
+      const employeeIds = snapJson.data.employees.map((e: { id: string }) => e.id);
+      expect(employeeIds).toContain(acctUserId);
+      expect(employeeIds).not.toContain(ownerUserId);
+
+      // OWNER cannot be assigned a shift manually via API
+      const ownerPostRes = await createAssignmentHandler(
+        createRequest('http://localhost:3001/api/admin/shift-assignments', 'POST', {
+          userId: ownerUserId,
+          shiftId: shift1900Id,
+          effectiveFrom: '2026-12-01',
+        })
+      );
+      expect(ownerPostRes.status).toBe(403);
+
+      // ACCOUNTANT CAN be manually assigned via API
+      const acctPostRes = await createAssignmentHandler(
+        createRequest('http://localhost:3001/api/admin/shift-assignments', 'POST', {
+          userId: acctUserId,
+          shiftId: shift1900Id,
+          effectiveFrom: '2026-12-01',
+        })
+      );
+      expect(acctPostRes.status).toBe(201);
+    } finally {
+      await prisma.employeeShift.deleteMany({
+        where: { userId: { in: [acctUserId, ownerUserId] } },
+      });
+      await prisma.$executeRaw`
+        DELETE FROM "users" WHERE "id" IN (${acctUserId}, ${ownerUserId})
+      `;
+      if (createdAcctRole) {
+        await prisma.role.deleteMany({ where: { id: 'role_shf_rt_acct' } });
+      }
+      if (createdOwnerRole) {
+        await prisma.role.deleteMany({ where: { id: 'role_shf_rt_owner' } });
+      }
+    }
+  });
 });
 

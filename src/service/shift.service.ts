@@ -1,3 +1,4 @@
+import { EXCLUDED_SHIFT_ASSIGNMENT_ROLES } from '@/lib/constants';
 import {
   assignShiftInTransaction,
   createShiftRecord,
@@ -274,6 +275,22 @@ export async function assignEmployeeShift(input: {
     };
   }
 
+  const targetRole = user.role?.code?.toUpperCase() ?? '';
+  if (
+    EXCLUDED_SHIFT_ASSIGNMENT_ROLES.includes(
+      targetRole as (typeof EXCLUDED_SHIFT_ASSIGNMENT_ROLES)[number]
+    )
+  ) {
+    return {
+      success: false as const,
+      error: {
+        code: 'SHIFT_ROLE_FORBIDDEN',
+        message: 'Shift assignments are disabled for the OWNER role.',
+        status: 403,
+      },
+    };
+  }
+
   if (!shift) {
     return {
       success: false as const,
@@ -387,6 +404,22 @@ export async function updateEmployeeShiftAssignment(
         code: 'SHIFT_ASSIGNMENT_NOT_FOUND',
         message: 'Shift assignment not found.',
         status: 404,
+      },
+    };
+  }
+
+  const targetRole = existing.user?.role?.code?.toUpperCase() ?? '';
+  if (
+    EXCLUDED_SHIFT_ASSIGNMENT_ROLES.includes(
+      targetRole as (typeof EXCLUDED_SHIFT_ASSIGNMENT_ROLES)[number]
+    )
+  ) {
+    return {
+      success: false as const,
+      error: {
+        code: 'SHIFT_ROLE_FORBIDDEN',
+        message: 'Shift assignments are disabled for the OWNER role.',
+        status: 403,
       },
     };
   }

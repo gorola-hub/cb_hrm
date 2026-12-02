@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { CalendarClock, Loader2, X, AlertCircle } from 'lucide-react';
+import { EXCLUDED_SHIFT_ASSIGNMENT_ROLES } from '@/lib/constants';
 import { ShiftMasterItem } from './ShiftMasterManager';
 
 export interface ShiftEmployeeOption {
@@ -32,6 +33,16 @@ export function ShiftAssignmentModal({
   onAssigned,
 }: ShiftAssignmentModalProps) {
   const activeShifts = useMemo(() => shifts.filter((s) => s.isActive), [shifts]);
+  const assignableEmployees = useMemo(
+    () =>
+      employees.filter(
+        (emp) =>
+          !EXCLUDED_SHIFT_ASSIGNMENT_ROLES.includes(
+            emp.role.code.toUpperCase() as (typeof EXCLUDED_SHIFT_ASSIGNMENT_ROLES)[number]
+          )
+      ),
+    [employees]
+  );
   const [userId, setUserId] = useState('');
   const [shiftId, setShiftId] = useState('');
   const [effectiveFrom, setEffectiveFrom] = useState(getDefaultISTDate);
@@ -40,7 +51,10 @@ export function ShiftAssignmentModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const effectiveUserId = userId || employees[0]?.id || '';
+  const effectiveUserId =
+    userId && assignableEmployees.some((emp) => emp.id === userId)
+      ? userId
+      : assignableEmployees[0]?.id || '';
   const effectiveShiftId =
     shiftId && activeShifts.some((s) => s.id === shiftId)
       ? shiftId
@@ -127,7 +141,7 @@ export function ShiftAssignmentModal({
               onChange={(e) => setUserId(e.target.value)}
               className="w-full rounded-xl bg-secondary border border-border px-3.5 py-2.5 text-sm text-foreground"
             >
-              {employees.map((emp) => (
+              {assignableEmployees.map((emp) => (
                 <option key={emp.id} value={emp.id}>
                   {emp.name} ({emp.role.code})
                 </option>

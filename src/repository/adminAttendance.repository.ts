@@ -1,5 +1,10 @@
 import { prisma } from '@/lib/prisma';
-import { DEFAULT_SHIFT_CODE, EXCLUDED_ROSTER_ROLES } from '@/lib/constants';
+import {
+  DEFAULT_SHIFT_CODE,
+  DEFAULT_SHIFT_ELIGIBLE_ROLES,
+  EXCLUDED_ROSTER_ROLES,
+  EXCLUDED_SHIFT_ASSIGNMENT_ROLES,
+} from '@/lib/constants';
 import { AttendanceStatus, Prisma } from '@prisma/client';
 
 const attendanceWithRelations = {
@@ -117,6 +122,19 @@ export async function findAttendanceForRegularizationByUserDate(userId: string, 
 }
 
 export async function findAssignedShiftForUserDate(userId: string, workDate: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { role: { select: { code: true } } },
+  });
+  const roleCode = user?.role?.code?.toUpperCase() ?? '';
+  if (
+    EXCLUDED_SHIFT_ASSIGNMENT_ROLES.includes(
+      roleCode as (typeof EXCLUDED_SHIFT_ASSIGNMENT_ROLES)[number]
+    )
+  ) {
+    return null;
+  }
+
   const workDateEndUtc = new Date(`${workDate}T23:59:59+05:30`);
   const workDateStartUtc = new Date(`${workDate}T00:00:00+05:30`);
 
@@ -132,6 +150,14 @@ export async function findAssignedShiftForUserDate(userId: string, workDate: str
 
   if (assignment?.shift) {
     return assignment.shift;
+  }
+
+  if (
+    !DEFAULT_SHIFT_ELIGIBLE_ROLES.includes(
+      roleCode as (typeof DEFAULT_SHIFT_ELIGIBLE_ROLES)[number]
+    )
+  ) {
+    return null;
   }
 
   return prisma.shift.findFirst({

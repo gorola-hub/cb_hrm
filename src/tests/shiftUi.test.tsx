@@ -239,6 +239,40 @@ describe('Phase 9: Shift Master & Assignment UI Components', () => {
         expect(onClose).toHaveBeenCalled();
       });
     });
+
+    it('keeps ACCOUNTANT in the employee dropdown while excluding OWNER', () => {
+      render(
+        <ShiftAssignmentModal
+          isOpen={true}
+          employees={[
+            ...sampleEmployees,
+            {
+              id: 'usr_acct',
+              name: 'Sam Accountant',
+              email: 'acct@capitalbridgelogistics.com',
+              empId: 'EMP002',
+              role: { code: 'ACCOUNTANT', name: 'Accountant' },
+            },
+            {
+              id: 'usr_owner',
+              name: 'Company Owner',
+              email: 'owner@capitalbridgelogistics.com',
+              empId: 'EMP000',
+              role: { code: 'OWNER', name: 'Owner' },
+            },
+          ]}
+          shifts={sampleShifts}
+          onClose={vi.fn()}
+          onAssigned={vi.fn()}
+        />
+      );
+
+      const employeeSelect = screen.getByLabelText(/employee/i);
+      expect(employeeSelect.textContent).toContain('Denver Broker (BROKER)');
+      expect(employeeSelect.textContent).toContain('Sam Accountant (ACCOUNTANT)');
+      expect(employeeSelect.textContent).not.toContain('Company Owner');
+      expect(employeeSelect.textContent).not.toContain('(OWNER)');
+    });
   });
 });
 

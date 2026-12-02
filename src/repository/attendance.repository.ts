@@ -1,5 +1,9 @@
 import { prisma } from '@/lib/prisma';
-import { DEFAULT_SHIFT_CODE } from '@/lib/constants';
+import {
+  DEFAULT_SHIFT_CODE,
+  DEFAULT_SHIFT_ELIGIBLE_ROLES,
+  EXCLUDED_SHIFT_ASSIGNMENT_ROLES,
+} from '@/lib/constants';
 import { ensureDefaultShiftAssignments } from '@/repository/shift.repository';
 import { AttendanceStatus } from '@prisma/client';
 
@@ -49,6 +53,21 @@ export async function findAttendanceByUserIdAndWorkDate(userId: string, workDate
 }
 
 export async function getUserActiveShift(userId: string, referenceTime: Date = new Date()) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      role: { select: { code: true } },
+    },
+  });
+  const roleCode = user?.role?.code?.toUpperCase() ?? '';
+  if (
+    EXCLUDED_SHIFT_ASSIGNMENT_ROLES.includes(
+      roleCode as (typeof EXCLUDED_SHIFT_ASSIGNMENT_ROLES)[number]
+    )
+  ) {
+    return null;
+  }
+
   const assignment = await prisma.employeeShift.findFirst({
     where: {
       userId,
@@ -65,7 +84,16 @@ export async function getUserActiveShift(userId: string, referenceTime: Date = n
     return assignment.shift;
   }
 
-  // Persist default SHIFT_1830 row if the employee has no shift rows yet
+  // Auto-default SHIFT_1830 applies strictly to DEFAULT_SHIFT_ELIGIBLE_ROLES (BROKER, ADMIN)
+  if (
+    !DEFAULT_SHIFT_ELIGIBLE_ROLES.includes(
+      roleCode as (typeof DEFAULT_SHIFT_ELIGIBLE_ROLES)[number]
+    )
+  ) {
+    return null;
+  }
+
+  // Persist default SHIFT_1830 row if eligible employee has no shift rows yet
   const provisionedCount = await ensureDefaultShiftAssignments([userId]);
   if (provisionedCount > 0) {
     const provisioned = await prisma.employeeShift.findFirst({

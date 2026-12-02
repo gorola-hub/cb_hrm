@@ -324,5 +324,129 @@ describe('Phase 9: Shift Master & Employee Shift Assignment (FR-ADM-005)', () =>
       await prisma.employeeShift.deleteMany({ where: { userId: admin.id } });
     }
   });
+
+  it('restricts auto-default SHIFT_1830 to BROKER and ADMIN only, keeps ACCOUNTANT in dropdown & manual assign, and excludes/blocks OWNER', async () => {
+    const shift1730 = await prisma.shift.findUniqueOrThrow({ where: { code: 'SHIFT_1730' } });
+    const shift1830 = await prisma.shift.findUniqueOrThrow({ where: { code: 'SHIFT_1830' } });
+    const admin = await prisma.user.findFirstOrThrow({
+      where: { email: 'admin@capitalbridgelogistics.com' },
+    });
+
+    let acctRole = await prisma.role.findFirst({ where: { code: 'ACCOUNTANT' } });
+    let createdAcctRole = false;
+    if (!acctRole) {
+      acctRole = await prisma.role.create({
+        data: { id: 'role_shf_test_acct', code: 'ACCOUNTANT', name: 'Accountant' },
+      });
+      createdAcctRole = true;
+    }
+
+    let ownerRole = await prisma.role.findFirst({ where: { code: 'OWNER' } });
+    let createdOwnerRole = false;
+    if (!ownerRole) {
+      ownerRole = await prisma.role.create({
+        data: { id: 'role_shf_test_owner', code: 'OWNER', name: 'Owner' },
+      });
+      createdOwnerRole = true;
+    }
+
+    const acctUserId = 'usr_shf_test_acct';
+    const ownerUserId = 'usr_shf_test_owner';
+
+    await prisma.$executeRaw`
+      INSERT INTO "users" ("id", "name", "email", "passwordHash", "roleId", "isActive", "createdAt", "updatedAt")
+      VALUES
+        (${acctUserId}, 'Shift Test Accountant', 'acct.shf.test@capitalbridgelogistics.com', 'hash', ${acctRole.id}, true, NOW(), NOW()),
+        (${ownerUserId}, 'Shift Test Owner', 'owner.shf.test@capitalbridgelogistics.com', 'hash', ${ownerRole.id}, true, NOW(), NOW())
+      ON CONFLICT ("id") DO NOTHING
+    `;
+
+    try {
+      await prisma.employeeShift.deleteMany({
+        where: { userId: { in: [admin.id, brokerId, acctUserId, ownerUserId] } },
+      });
+
+      // Seed legacy baseline default rows for ACCOUNTANT and OWNER to verify auto-cleanup
+      await prisma.employeeShift.createMany({
+        data: [
+          {
+            userId: acctUserId,
+            shiftId: shift1830.id,
+            effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+            effectiveTo: null,
+          },
+          {
+            userId: ownerUserId,
+            shiftId: shift1830.id,
+            effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+            effectiveTo: null,
+          },
+        ],
+      });
+
+      const snapshot = await getShiftManagementSnapshot();
+
+      // Auto-default applies strictly to BROKER and ADMIN, NOT ACCOUNTANT or OWNER
+      const adminRows = snapshot.assignments.filter((a) => a.user.id === admin.id);
+      const brokerRows = snapshot.assignments.filter((a) => a.user.id === brokerId);
+      const acctRows = snapshot.assignments.filter((a) => a.user.id === acctUserId);
+      const ownerRows = snapshot.assignments.filter((a) => a.user.id === ownerUserId);
+
+      expect(adminRows).toHaveLength(1);
+      expect(adminRows[0].shift.code).toBe('SHIFT_1830');
+      expect(brokerRows).toHaveLength(1);
+      expect(brokerRows[0].shift.code).toBe('SHIFT_1830');
+      expect(acctRows).toHaveLength(0);
+      expect(ownerRows).toHaveLength(0);
+
+      // Assign Shift dropdown keeps BROKER, ADMIN, and ACCOUNTANT, while removing OWNER
+      const employeeIds = snapshot.employees.map((e) => e.id);
+      expect(employeeIds).toContain(brokerId);
+      expect(employeeIds).toContain(admin.id);
+      expect(employeeIds).toContain(acctUserId);
+      expect(employeeIds).not.toContain(ownerUserId);
+
+      // Unassigned ACCOUNTANT & OWNER resolve to null (no automatic SHIFT_1830 fallback)
+      expect(await getUserActiveShift(acctUserId)).toBeNull();
+      expect(await getUserActiveShift(ownerUserId)).toBeNull();
+
+      // Backend blocks manual shift assignment to OWNER (403)
+      const ownerAssign = await assignEmployeeShift({
+        userId: ownerUserId,
+        shiftId: shift1730.id,
+        effectiveFrom: '2026-12-01',
+      });
+      expect(ownerAssign.success).toBe(false);
+      if (!ownerAssign.success) {
+        expect(ownerAssign.error.status).toBe(403);
+      }
+
+      // Admin CAN manually assign a shift to ACCOUNTANT, and getUserActiveShift honors it
+      const acctAssign = await assignEmployeeShift({
+        userId: acctUserId,
+        shiftId: shift1730.id,
+        effectiveFrom: '2026-01-01',
+      });
+      expect(acctAssign.success).toBe(true);
+      const resolvedAcctShift = await getUserActiveShift(
+        acctUserId,
+        new Date('2026-12-01T13:00:00.000Z')
+      );
+      expect(resolvedAcctShift?.code).toBe('SHIFT_1730');
+    } finally {
+      await prisma.employeeShift.deleteMany({
+        where: { userId: { in: [admin.id, acctUserId, ownerUserId] } },
+      });
+      await prisma.$executeRaw`
+        DELETE FROM "users" WHERE "id" IN (${acctUserId}, ${ownerUserId})
+      `;
+      if (createdAcctRole) {
+        await prisma.role.deleteMany({ where: { id: 'role_shf_test_acct' } });
+      }
+      if (createdOwnerRole) {
+        await prisma.role.deleteMany({ where: { id: 'role_shf_test_owner' } });
+      }
+    }
+  });
 });
 

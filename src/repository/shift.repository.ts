@@ -1,5 +1,10 @@
 import { prisma } from '@/lib/prisma';
-import { DEFAULT_SHIFT_CODE, DEFAULT_SHIFT_EFFECTIVE_FROM } from '@/lib/constants';
+import {
+  DEFAULT_SHIFT_CODE,
+  DEFAULT_SHIFT_EFFECTIVE_FROM,
+  DEFAULT_SHIFT_ELIGIBLE_ROLES,
+  EXCLUDED_SHIFT_ASSIGNMENT_ROLES,
+} from '@/lib/constants';
 
 const assignmentInclude = {
   user: {
@@ -31,6 +36,11 @@ export async function findAllShiftsWithCounts() {
             where: {
               effectiveFrom: { lte: now },
               OR: [{ effectiveTo: null }, { effectiveTo: { gte: now } }],
+              user: {
+                role: {
+                  code: { notIn: [...EXCLUDED_SHIFT_ASSIGNMENT_ROLES] },
+                },
+              },
             },
           },
         },
@@ -101,6 +111,11 @@ export async function findEmployeeShiftAssignments(filters?: {
     where: {
       ...(filters?.userId ? { userId: filters.userId } : {}),
       ...(filters?.shiftId ? { shiftId: filters.shiftId } : {}),
+      user: {
+        role: {
+          code: { notIn: [...EXCLUDED_SHIFT_ASSIGNMENT_ROLES] },
+        },
+      },
     },
     include: assignmentInclude,
     orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
@@ -109,7 +124,12 @@ export async function findEmployeeShiftAssignments(filters?: {
 
 export async function findActiveEmployeesForShifts() {
   return prisma.user.findMany({
-    where: { isActive: true },
+    where: {
+      isActive: true,
+      role: {
+        code: { notIn: [...EXCLUDED_SHIFT_ASSIGNMENT_ROLES] },
+      },
+    },
     select: {
       id: true,
       name: true,
@@ -132,7 +152,11 @@ export async function findEmployeeShiftById(id: string) {
 export async function findShiftUserById(userId: string) {
   return prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, isActive: true },
+    select: {
+      id: true,
+      isActive: true,
+      role: { select: { code: true } },
+    },
   });
 }
 
@@ -209,13 +233,25 @@ export async function deleteEmployeeShiftRecord(id: string) {
 }
 
 /**
- * Ensures every active employee with zero rows in hrm_employee_shifts receives
- * a persisted default SHIFT_1830 assignment. Serialized via transaction advisory lock
- * so concurrent requests never create duplicate rows.
+ * Ensures every active eligible employee (BROKER, ADMIN) with zero rows in
+ * hrm_employee_shifts receives a persisted default SHIFT_1830 assignment, while
+ * cleaning up excluded OWNER rows and legacy auto-seeded baseline defaults on
+ * non-eligible roles (e.g. ACCOUNTANT). Serialized via transaction advisory lock.
  */
 export async function ensureDefaultShiftAssignments(userIds?: string[]): Promise<number> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(7831042)`;
+
+    const userScope = userIds && userIds.length > 0 ? { userId: { in: userIds } } : {};
+
+    await tx.employeeShift.deleteMany({
+      where: {
+        ...userScope,
+        user: {
+          role: { code: { in: [...EXCLUDED_SHIFT_ASSIGNMENT_ROLES] } },
+        },
+      },
+    });
 
     const defaultShift = await tx.shift.findFirst({
       where: { code: DEFAULT_SHIFT_CODE, isActive: true },
@@ -225,9 +261,22 @@ export async function ensureDefaultShiftAssignments(userIds?: string[]): Promise
       return 0;
     }
 
+    await tx.employeeShift.deleteMany({
+      where: {
+        ...userScope,
+        shiftId: defaultShift.id,
+        effectiveFrom: DEFAULT_SHIFT_EFFECTIVE_FROM,
+        effectiveTo: null,
+        user: {
+          role: { code: { notIn: [...DEFAULT_SHIFT_ELIGIBLE_ROLES] } },
+        },
+      },
+    });
+
     const unassignedUsers = await tx.user.findMany({
       where: {
         isActive: true,
+        role: { code: { in: [...DEFAULT_SHIFT_ELIGIBLE_ROLES] } },
         ...(userIds && userIds.length > 0 ? { id: { in: userIds } } : {}),
         employeeShifts: { none: {} },
       },

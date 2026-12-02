@@ -394,12 +394,15 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
     expect(defaultRes.kpis.onShiftCount).toBe(0);
 
     // 2. Multi-role ['BROKER', 'ACCOUNTANT'] includes both without ADMIN/OWNER
+    await prisma.employeeShift.deleteMany({ where: { userId: accountantId } });
     const multiRes = await getLiveRoster({
       date: workDate,
       roleCodes: ['BROKER', 'ACCOUNTANT'],
     });
     expect(multiRes.roster.some((r) => r.user.id === brokerId)).toBe(true);
-    expect(multiRes.roster.some((r) => r.user.id === accountantId)).toBe(true);
+    const acctEntry = multiRes.roster.find((r) => r.user.id === accountantId);
+    expect(acctEntry).toBeDefined();
+    expect(acctEntry?.assignedShift).toBeNull();
     expect(multiRes.roster.some((r) => r.user.id === adminId)).toBe(false);
     expect(multiRes.roster.some((r) => r.user.id === ownerId)).toBe(false);
     expect(multiRes.kpis.onLeaveCount).toBe(1);

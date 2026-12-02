@@ -1,6 +1,11 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import { DEFAULT_SHIFT_CODE, DEFAULT_SHIFT_EFFECTIVE_FROM } from '../src/lib/constants';
+import {
+  DEFAULT_SHIFT_CODE,
+  DEFAULT_SHIFT_EFFECTIVE_FROM,
+  DEFAULT_SHIFT_ELIGIBLE_ROLES,
+  EXCLUDED_SHIFT_ASSIGNMENT_ROLES,
+} from '../src/lib/constants';
 
 const prisma = new PrismaClient();
 
@@ -205,15 +210,36 @@ async function main() {
     console.log('  ℹ Production mode: skipping fallback CRM role/dev user seeding.');
   }
 
-  // 4b. Assign default SHIFT_1830 to any active employee without a shift assignment row
+  // 4b. Clean excluded OWNER rows & legacy baseline defaults on non-eligible roles,
+  // and assign default SHIFT_1830 strictly to unassigned active BROKER and ADMIN users
+  await prisma.employeeShift.deleteMany({
+    where: {
+      user: {
+        role: { code: { in: [...EXCLUDED_SHIFT_ASSIGNMENT_ROLES] } },
+      },
+    },
+  });
+
   const defaultShift = await prisma.shift.findFirst({
     where: { code: DEFAULT_SHIFT_CODE, isActive: true },
     select: { id: true, code: true },
   });
   if (defaultShift) {
+    await prisma.employeeShift.deleteMany({
+      where: {
+        shiftId: defaultShift.id,
+        effectiveFrom: DEFAULT_SHIFT_EFFECTIVE_FROM,
+        effectiveTo: null,
+        user: {
+          role: { code: { notIn: [...DEFAULT_SHIFT_ELIGIBLE_ROLES] } },
+        },
+      },
+    });
+
     const unassignedActiveUsers = await prisma.user.findMany({
       where: {
         isActive: true,
+        role: { code: { in: [...DEFAULT_SHIFT_ELIGIBLE_ROLES] } },
         employeeShifts: { none: {} },
       },
       select: { id: true },
@@ -228,7 +254,7 @@ async function main() {
         })),
       });
       console.log(
-        `  ✓ Assigned default ${defaultShift.code} to ${unassignedActiveUsers.length} unassigned employee(s).`
+        `  ✓ Assigned default ${defaultShift.code} to ${unassignedActiveUsers.length} unassigned BROKER/ADMIN user(s).`
       );
     }
   }
