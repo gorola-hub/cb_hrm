@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { DEFAULT_SHIFT_CODE, DEFAULT_SHIFT_EFFECTIVE_FROM } from '../src/lib/constants';
 
 const prisma = new PrismaClient();
 
@@ -202,6 +203,34 @@ async function main() {
     }
   } else {
     console.log('  ℹ Production mode: skipping fallback CRM role/dev user seeding.');
+  }
+
+  // 4b. Assign default SHIFT_1830 to any active employee without a shift assignment row
+  const defaultShift = await prisma.shift.findFirst({
+    where: { code: DEFAULT_SHIFT_CODE, isActive: true },
+    select: { id: true, code: true },
+  });
+  if (defaultShift) {
+    const unassignedActiveUsers = await prisma.user.findMany({
+      where: {
+        isActive: true,
+        employeeShifts: { none: {} },
+      },
+      select: { id: true },
+    });
+    if (unassignedActiveUsers.length > 0) {
+      await prisma.employeeShift.createMany({
+        data: unassignedActiveUsers.map((u) => ({
+          userId: u.id,
+          shiftId: defaultShift.id,
+          effectiveFrom: DEFAULT_SHIFT_EFFECTIVE_FROM,
+          effectiveTo: null,
+        })),
+      });
+      console.log(
+        `  ✓ Assigned default ${defaultShift.code} to ${unassignedActiveUsers.length} unassigned employee(s).`
+      );
+    }
   }
 
   // 5. Ensure baseline current Financial Year (Apr-Mar in IST) leave balances for active users without overwriting custom quotas

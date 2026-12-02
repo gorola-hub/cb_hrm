@@ -1016,3 +1016,21 @@ Capital Bridge HRM is feature-complete locally (Phases 0–9.5), but lacks an au
 #### Phase 10 Verification Chain
 Developer pushes to `main` $\rightarrow$ GitHub Actions spins up clean PostgreSQL 16 service $\rightarrow$ Runs individual steps: `npm ci`, `npm run lint`, `npm run typecheck`, `npm run db:verify-migrations`, `npx prisma generate`, `node scripts/bootstrap-ci-crm-tables.mjs`, `npx prisma migrate deploy`, `npm run db:seed`, `npm run test:run`, and `npm run build` $\rightarrow$ All checks pass $\rightarrow$ `deploy-to-railway` runs `npx @railway/cli@latest up --ci --service "cb_hrm"` without touching `cb_crm` $\rightarrow$ Railway boots `cb_hrm` on `$PORT`, runs `npx prisma migrate deploy && npm run start`, and verifies `GET /api/health` returns `200` with `{"status":"healthy","service":"cb_hrm","database":"connected"}` $\rightarrow$ ✅ Phase 10 Complete.
 
+---
+
+### Session Note (2026-12-02): Master Shift Edit/Safe-Delete, Light-Mode Contrast Fixes & Default `SHIFT_1830` Auto-Assignment
+
+#### Changes Made
+1. **Master Shift Edit Modal, Safe-Delete & 9-Hour Seed Update (`d08e98e`):**
+   - Updated `MASTER_SHIFTS` in `prisma/seed.ts` to 9-hour (`durationMins: 540`) windows (`SHIFT_1700`–`SHIFT_1930`, e.g., `18:30 - 03:30 IST`, `19:00 - 04:00 IST`) with idempotent `upsert` updates on existing shift codes.
+   - Added `deleteShiftRecord` / `findShiftWithUsageById` (`src/repository/shift.repository.ts`), `updateShift` / `deleteShift` with `SHIFT_IN_USE` (`409`) guard when referenced by `hrm_employee_shifts` or `hrm_attendance_records` (`src/service/shift.service.ts`), and `DELETE /api/admin/shifts/[id]` (`src/app/api/admin/shifts/[id]/route.ts`).
+   - Built Edit Shift modal (aligned header/close/footer layout) and Delete button on Master Shift cards in `src/components/admin/ShiftMasterManager.tsx`; verified in `src/tests/shift.test.ts`, `src/tests/shiftRoute.test.ts`, and `src/tests/shiftUi.test.tsx`.
+2. **Light-Mode UI Contrast Overhaul (`78f7f5a`):**
+   - Standardized remaining pills/badges onto filled dark pills (`bg-zinc-900 text-[#ffd700] border border-amber-400/60`) and replaced low-contrast light-mode yellow/amber text, icons, spinners, links, and banner text with `text-amber-700` / `text-amber-800` (keeping `dark:text-[#ffd700]` / `dark:text-amber-400`) across `Navbar.tsx`, `LiveClock.tsx`, `PunchCard.tsx`, `AttendanceCalendar.tsx`, `DayDetailModal.tsx`, `AdminLeaveTable.tsx`, `AdminLeaveTypesManager.tsx`, `AdminLeaveBalancesManager.tsx`, `LeaveHistoryList.tsx`, `LeaveRequestModal.tsx`, `AttendanceEditModal.tsx`, `ShiftAssignmentModal.tsx`, `LiveRosterTable.tsx`, `ShiftMasterManager.tsx`, and `src/app/(admin)/admin/shifts/page.tsx`.
+3. **Default `SHIFT_1830` (`18:30 - 03:30 IST`) Resolution & Auto-Materialized DB Assignments (`5269471` + Option 2 persistence):**
+   - Added `DEFAULT_SHIFT_CODE = 'SHIFT_1830'` and `DEFAULT_SHIFT_EFFECTIVE_FROM = new Date('2026-01-01T00:00:00.000Z')` in `src/lib/constants.ts`.
+   - Implemented runtime fallback for unassigned employees in `getUserActiveShift` (`src/repository/attendance.repository.ts`), `getTodayShiftState` (`src/service/attendance.service.ts` returning `assignedShift`), `getLiveRoster` (`src/service/adminAttendance.service.ts`), and `findAssignedShiftForUserDate` (`src/repository/adminAttendance.repository.ts`).
+   - Added `ensureDefaultShiftAssignments(userIds?)` (`src/repository/shift.repository.ts`) using a transaction-level PostgreSQL advisory lock (`pg_advisory_xact_lock(7831042)`) to auto-insert real `SHIFT_1830` rows in `hrm_employee_shifts` for active users with zero assignment rows — wired into `listShifts`, `listEmployeeShiftAssignments`, `getShiftManagementSnapshot` (`src/service/shift.service.ts`), `getUserActiveShift`, `getLiveRoster`, and production-safe `prisma/seed.ts` backfill so Master Shift Catalog `Active Employees` counts and Shift Assignments tables reflect all default employees (including newly created CRM users) without duplicates.
+   - Verified after final edits: `npm run lint`, `npm run typecheck`, `npm run db:verify-migrations`, `npm run test:run` (`32` test files / `162` tests passed, including new assertions in `attendance.test.ts`, `adminAttendance.test.ts`, and `shift.test.ts`), `npm run build`, and `npm run db:seed`.
+
+

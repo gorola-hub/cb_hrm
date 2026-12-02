@@ -3,6 +3,7 @@ import {
   createShiftRecord,
   deleteEmployeeShiftRecord,
   deleteShiftRecord,
+  ensureDefaultShiftAssignments,
   findActiveEmployeesForShifts,
   findAllShiftsWithCounts,
   findEmployeeShiftAssignments,
@@ -34,6 +35,7 @@ function parseEffectiveDate(value: string | Date, boundary: 'start' | 'end'): Da
 }
 
 export async function listShifts() {
+  await ensureDefaultShiftAssignments();
   return findAllShiftsWithCounts();
 }
 
@@ -232,6 +234,7 @@ export async function listEmployeeShiftAssignments(filters?: {
   userId?: string;
   shiftId?: string;
 }) {
+  await ensureDefaultShiftAssignments(filters?.userId ? [filters.userId] : undefined);
   return findEmployeeShiftAssignments(filters);
 }
 
@@ -239,6 +242,7 @@ export async function getShiftManagementSnapshot(filters?: {
   userId?: string;
   shiftId?: string;
 }) {
+  await ensureDefaultShiftAssignments(filters?.userId ? [filters.userId] : undefined);
   const [shifts, assignments, employees] = await Promise.all([
     findAllShiftsWithCounts(),
     findEmployeeShiftAssignments(filters),

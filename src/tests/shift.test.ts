@@ -8,6 +8,7 @@ import {
   deleteShift,
   assignEmployeeShift,
   listEmployeeShiftAssignments,
+  getShiftManagementSnapshot,
   updateEmployeeShiftAssignment,
   deleteEmployeeShiftAssignment,
 } from '@/service/shift.service';
@@ -270,6 +271,58 @@ describe('Phase 9: Shift Master & Employee Shift Assignment (FR-ADM-005)', () =>
     expect(seedContent).toContain("displayName: '19:00 - 04:00 IST'");
     expect(seedContent).toContain("displayName: '19:30 - 04:30 IST'");
     expect(seedContent).not.toContain('durationMins: 510');
+  });
+
+  it('auto-materializes real SHIFT_1830 rows for unassigned active employees without duplicates under concurrent loads and supports reassignment', async () => {
+    const admin = await prisma.user.findFirstOrThrow({
+      where: { email: 'admin@capitalbridgelogistics.com' },
+    });
+
+    // Clear assignments for both admin and broker so neither has an explicit row yet
+    await prisma.employeeShift.deleteMany({
+      where: { userId: { in: [admin.id, brokerId] } },
+    });
+
+    try {
+      // Simulate concurrent page mount (/api/admin/shifts + /api/admin/shift-assignments)
+      const [shifts, snapshot] = await Promise.all([
+        listShifts(),
+        getShiftManagementSnapshot(),
+      ]);
+
+      const shift1830 = shifts.find((s) => s.code === 'SHIFT_1830');
+      expect(shift1830).toBeDefined();
+      expect(shift1830?._count.employeeShifts).toBeGreaterThanOrEqual(2);
+
+      const adminRows = snapshot.assignments.filter((a) => a.user.id === admin.id);
+      const brokerRows = snapshot.assignments.filter((a) => a.user.id === brokerId);
+      expect(adminRows).toHaveLength(1);
+      expect(brokerRows).toHaveLength(1);
+      expect(adminRows[0].shift.code).toBe('SHIFT_1830');
+      expect(brokerRows[0].shift.code).toBe('SHIFT_1830');
+      expect(adminRows[0].effectiveTo).toBeNull();
+
+      // Admin manually moves broker from default SHIFT_1830 to SHIFT_1730
+      const shift1730 = shifts.find((s) => s.code === 'SHIFT_1730');
+      expect(shift1730).toBeDefined();
+      const reassigned = await assignEmployeeShift({
+        userId: brokerId,
+        shiftId: shift1730!.id,
+        effectiveFrom: '2026-12-01',
+        autoClosePrevious: true,
+      });
+      expect(reassigned.success).toBe(true);
+
+      const refreshed = await getShiftManagementSnapshot();
+      const activeShift1830 = refreshed.shifts.find((s) => s.code === 'SHIFT_1830');
+      const activeShift1730 = refreshed.shifts.find((s) => s.code === 'SHIFT_1730');
+      expect(activeShift1730?._count.employeeShifts).toBeGreaterThanOrEqual(1);
+      expect(activeShift1830?._count.employeeShifts).toBe(
+        (shift1830?._count.employeeShifts ?? 0) - 1
+      );
+    } finally {
+      await prisma.employeeShift.deleteMany({ where: { userId: admin.id } });
+    }
   });
 });
 

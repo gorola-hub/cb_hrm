@@ -18,6 +18,7 @@ import {
   markRecordsAsStale,
   regularizeAttendanceInTransaction,
 } from '@/repository/adminAttendance.repository';
+import { ensureDefaultShiftAssignments } from '@/repository/shift.repository';
 
 const STALE_THRESHOLD_MS = STALE_SHIFT_THRESHOLD_MS;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -112,6 +113,7 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
   // Enforce 16-hour stale safeguard before computing roster
   await markStaleShifts(referenceTime);
 
+  await ensureDefaultShiftAssignments();
   const snapshot = await findRosterSnapshotForDate(workDate);
 
   const dayOfWeek = new Date(`${workDate}T12:00:00.000Z`).getUTCDay();

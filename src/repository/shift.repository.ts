@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { DEFAULT_SHIFT_CODE, DEFAULT_SHIFT_EFFECTIVE_FROM } from '@/lib/constants';
 
 const assignmentInclude = {
   user: {
@@ -204,6 +205,49 @@ export async function updateEmployeeShiftRecord(
 export async function deleteEmployeeShiftRecord(id: string) {
   return prisma.employeeShift.delete({
     where: { id },
+  });
+}
+
+/**
+ * Ensures every active employee with zero rows in hrm_employee_shifts receives
+ * a persisted default SHIFT_1830 assignment. Serialized via transaction advisory lock
+ * so concurrent requests never create duplicate rows.
+ */
+export async function ensureDefaultShiftAssignments(userIds?: string[]): Promise<number> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7831042)`;
+
+    const defaultShift = await tx.shift.findFirst({
+      where: { code: DEFAULT_SHIFT_CODE, isActive: true },
+      select: { id: true },
+    });
+    if (!defaultShift) {
+      return 0;
+    }
+
+    const unassignedUsers = await tx.user.findMany({
+      where: {
+        isActive: true,
+        ...(userIds && userIds.length > 0 ? { id: { in: userIds } } : {}),
+        employeeShifts: { none: {} },
+      },
+      select: { id: true },
+    });
+
+    if (unassignedUsers.length === 0) {
+      return 0;
+    }
+
+    const created = await tx.employeeShift.createMany({
+      data: unassignedUsers.map((user) => ({
+        userId: user.id,
+        shiftId: defaultShift.id,
+        effectiveFrom: DEFAULT_SHIFT_EFFECTIVE_FROM,
+        effectiveTo: null,
+      })),
+    });
+
+    return created.count;
   });
 }
 

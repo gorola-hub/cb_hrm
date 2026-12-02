@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { DEFAULT_SHIFT_CODE } from '@/lib/constants';
+import { ensureDefaultShiftAssignments } from '@/repository/shift.repository';
 import { AttendanceStatus } from '@prisma/client';
 
 export async function findActiveAttendanceByUserId(userId: string) {
@@ -62,6 +63,23 @@ export async function getUserActiveShift(userId: string, referenceTime: Date = n
 
   if (assignment?.shift) {
     return assignment.shift;
+  }
+
+  // Persist default SHIFT_1830 row if the employee has no shift rows yet
+  const provisionedCount = await ensureDefaultShiftAssignments([userId]);
+  if (provisionedCount > 0) {
+    const provisioned = await prisma.employeeShift.findFirst({
+      where: {
+        userId,
+        effectiveFrom: { lte: referenceTime },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gte: referenceTime } }],
+      },
+      orderBy: { effectiveFrom: 'desc' },
+      include: { shift: true },
+    });
+    if (provisioned?.shift) {
+      return provisioned.shift;
+    }
   }
 
   return prisma.shift.findFirst({
