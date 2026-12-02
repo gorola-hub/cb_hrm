@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { DEFAULT_SHIFT_CODE } from '@/lib/constants';
 import { AttendanceStatus, Prisma } from '@prisma/client';
 
 const attendanceWithRelations = {
@@ -121,7 +122,16 @@ export async function findAssignedShiftForUserDate(userId: string, workDate: str
     include: { shift: true },
   });
 
-  return assignment?.shift ?? null;
+  if (assignment?.shift) {
+    return assignment.shift;
+  }
+
+  return prisma.shift.findFirst({
+    where: {
+      code: DEFAULT_SHIFT_CODE,
+      isActive: true,
+    },
+  });
 }
 
 export async function findUserSummaryById(userId: string) {

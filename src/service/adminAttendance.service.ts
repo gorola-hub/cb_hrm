@@ -1,4 +1,5 @@
 import { AttendanceStatus, BreakRecord, Prisma, Shift } from '@prisma/client';
+import { DEFAULT_SHIFT_CODE } from '@/lib/constants';
 import {
   evaluateAttendanceStatus,
   evaluateShiftTimeliness,
@@ -123,6 +124,7 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
       shiftByUserId.set(assignment.userId, assignment.shift);
     }
   }
+  const defaultShift = snapshot.shifts.find((s) => s.code === DEFAULT_SHIFT_CODE) ?? null;
 
   const kpis: LiveRosterKpis = {
     totalEmployees: snapshot.users.length,
@@ -137,7 +139,7 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
 
   const fullRoster: LiveRosterEntry[] = snapshot.users.map((user) => {
     const rec = recordByUserId.get(user.id) ?? null;
-    const assignedShift = rec?.shift ?? shiftByUserId.get(user.id) ?? null;
+    const assignedShift = rec?.shift ?? shiftByUserId.get(user.id) ?? defaultShift;
     const breaks = rec?.breaks ?? [];
     const activeBreak = breaks.find((b) => b.breakEnd === null) ?? null;
 

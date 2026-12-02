@@ -277,5 +277,34 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
     });
     expect(badTime.success).toBe(false);
   });
+
+  it('defaults unassigned employees to SHIFT_1830 in getLiveRoster and regularizeAttendance while honoring explicit assignments', async () => {
+    await prisma.employeeShift.deleteMany({ where: { userId: adminId } });
+
+    const shift1830 = await prisma.shift.findUniqueOrThrow({ where: { code: 'SHIFT_1830' } });
+
+    const rosterRes = await getLiveRoster({ date: '2026-11-26' });
+    const adminEntry = rosterRes.roster.find((r) => r.user.id === adminId);
+    const brokerEntry = rosterRes.roster.find((r) => r.user.id === brokerId);
+
+    expect(adminEntry?.assignedShift?.code).toBe('SHIFT_1830');
+    expect(brokerEntry?.assignedShift?.code).toBe('SHIFT_1900');
+
+    // Regularizing an unassigned employee uses SHIFT_1830 (18:30 IST start)
+    // 18:55 IST (13:25 UTC) -> 25 mins late relative to 18:30 IST
+    const reg = await regularizeAttendance(adminId, {
+      userId: adminId,
+      workDate: '2026-11-26',
+      firstPunchIn: '2026-11-26T13:25:00.000Z',
+      lastPunchOut: '2026-11-26T22:25:00.000Z',
+      reason: 'Manual entry for unassigned employee',
+    });
+    expect(reg.success).toBe(true);
+    if (reg.success) {
+      expect(reg.record.shiftId).toBe(shift1830.id);
+      expect(reg.record.isLate).toBe(true);
+      expect(reg.record.lateMinutes).toBe(25);
+    }
+  });
 });
 

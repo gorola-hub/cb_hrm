@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { DEFAULT_SHIFT_CODE } from '@/lib/constants';
 import { AttendanceStatus } from '@prisma/client';
 
 export async function findActiveAttendanceByUserId(userId: string) {
@@ -59,7 +60,16 @@ export async function getUserActiveShift(userId: string, referenceTime: Date = n
     },
   });
 
-  return assignment?.shift ?? null;
+  if (assignment?.shift) {
+    return assignment.shift;
+  }
+
+  return prisma.shift.findFirst({
+    where: {
+      code: DEFAULT_SHIFT_CODE,
+      isActive: true,
+    },
+  });
 }
 
 export async function createAttendanceRecord(data: {

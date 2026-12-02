@@ -252,6 +252,7 @@ export async function getTodayShiftState(userId: string, referenceTime: Date = n
     return {
       state: 'ACTIVE',
       record: activeRecord,
+      assignedShift: activeRecord.shift ?? (await getUserActiveShift(userId, referenceTime)),
       staleClosedWorkDate: null as string | null,
     };
   }
@@ -262,13 +263,17 @@ export async function getTodayShiftState(userId: string, referenceTime: Date = n
     return {
       state: 'COMPLETED',
       record: todayRecord,
+      assignedShift: todayRecord.shift ?? (await getUserActiveShift(userId, referenceTime)),
       staleClosedWorkDate: staleClosedRecord?.workDate ?? null,
     };
   }
 
+  const assignedShift = todayRecord?.shift ?? (await getUserActiveShift(userId, referenceTime));
+
   return {
     state: 'IDLE',
     record: todayRecord ?? null,
+    assignedShift,
     staleClosedWorkDate: staleClosedRecord?.workDate ?? null,
   };
 }
