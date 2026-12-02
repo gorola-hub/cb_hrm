@@ -157,7 +157,7 @@ export function AdminLeaveTypesManager() {
         className="bg-card border border-border rounded-2xl p-6 shadow-xl card-noise space-y-4"
       >
         <div className="flex items-center gap-2 border-b border-border pb-3">
-          <Plus className="w-4 h-4 text-[#ffd700]" />
+          <Plus className="w-4 h-4 text-amber-700 dark:text-[#ffd700]" />
           <h2 className="text-base font-bold text-foreground font-serif">Create Leave Type</h2>
         </div>
 
@@ -283,7 +283,7 @@ export function AdminLeaveTypesManager() {
 
         {loading ? (
           <div className="py-8 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="w-4 h-4 animate-spin text-[#ffd700]" />
+            <Loader2 className="w-4 h-4 animate-spin text-amber-700 dark:text-[#ffd700]" />
             <span>Loading leave types...</span>
           </div>
         ) : (
@@ -307,7 +307,7 @@ export function AdminLeaveTypesManager() {
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono text-[#ffd700]">{lt.code}</span>
+                    <span className="text-xs font-mono font-semibold text-amber-700 dark:text-[#ffd700]">{lt.code}</span>
                     <span className="text-[11px] px-2 py-0.5 rounded bg-card border border-border text-muted-foreground">
                       {lt.isPaid ? 'Paid' : 'Unpaid'}
                     </span>

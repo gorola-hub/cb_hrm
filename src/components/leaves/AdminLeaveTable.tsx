@@ -158,7 +158,7 @@ export function AdminLeaveTable() {
         </div>
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground font-serif">
-          <ShieldCheck className="w-4 h-4 text-[#ffd700]" />
+          <ShieldCheck className="w-4 h-4 text-amber-700 dark:text-[#ffd700]" />
           <span>Approving automatically marks weekday attendance as LV</span>
         </div>
       </div>
@@ -172,7 +172,7 @@ export function AdminLeaveTable() {
 
       {loading ? (
         <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="w-4 h-4 animate-spin text-[#ffd700]" />
+          <Loader2 className="w-4 h-4 animate-spin text-amber-700 dark:text-[#ffd700]" />
           <span>Loading company leave requests...</span>
         </div>
       ) : requests.length === 0 ? (
@@ -191,7 +191,7 @@ export function AdminLeaveTable() {
                   <span className="text-sm font-bold text-foreground font-serif truncate">
                     {item.user.name}
                   </span>
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-400/15 text-[#ffd700] border border-amber-400/30 shrink-0">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-[#ffd700] border border-amber-400/60 shrink-0">
                     {item.user.role.code}
                   </span>
                 </div>
@@ -201,7 +201,7 @@ export function AdminLeaveTable() {
                       {item.user.empId}
                     </span>
                   )}
-                  <span className="text-xs font-mono text-[#ffd700]">
+                  <span className="text-xs font-mono font-semibold text-amber-700 dark:text-[#ffd700]">
                     {item.leaveType.name} ({item.leaveType.code})
                   </span>
                 </div>
@@ -214,7 +214,7 @@ export function AdminLeaveTable() {
                 <p className="text-xs text-muted-foreground line-clamp-2">{item.reason}</p>
                 {item.adminNotes && (
                   <p className="text-[11px] text-foreground/80">
-                    <span className="font-semibold text-[#ffd700]">Admin Note:</span>{' '}
+                    <span className="font-semibold text-amber-700 dark:text-[#ffd700]">Admin Note:</span>{' '}
                     {item.adminNotes}
                   </p>
                 )}

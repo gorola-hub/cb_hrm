@@ -151,7 +151,7 @@ export function ShiftMasterManager({ shifts, onRefresh }: ShiftMasterManagerProp
         className="bg-card border border-border rounded-2xl p-6 shadow-xl card-noise space-y-4"
       >
         <div className="flex items-center gap-2 border-b border-border pb-3">
-          <Plus className="w-4 h-4 text-[#ffd700]" />
+          <Plus className="w-4 h-4 text-amber-700 dark:text-[#ffd700]" />
           <h2 className="text-base font-bold text-foreground font-serif">Define New IST Shift</h2>
         </div>
 
@@ -270,7 +270,7 @@ export function ShiftMasterManager({ shifts, onRefresh }: ShiftMasterManagerProp
       {/* Catalog Grid */}
       <div className="bg-card border border-border rounded-2xl p-6 shadow-xl card-noise space-y-3">
         <div className="flex items-center gap-2 border-b border-border pb-3">
-          <Clock className="w-4 h-4 text-[#ffd700]" />
+          <Clock className="w-4 h-4 text-amber-700 dark:text-[#ffd700]" />
           <h3 className="text-base font-bold text-foreground font-serif">Master Shift Catalog</h3>
         </div>
 
@@ -295,7 +295,7 @@ export function ShiftMasterManager({ shifts, onRefresh }: ShiftMasterManagerProp
                     {shift.isActive ? 'Active' : 'Inactive'}
                   </span>
                 </div>
-                <div className="text-xs font-mono text-[#ffd700]">{shift.code}</div>
+                <div className="text-xs font-mono font-semibold text-amber-700 dark:text-[#ffd700]">{shift.code}</div>
                 <div className="text-xs text-muted-foreground font-mono">
                   Start: {shift.startTime} IST • {(shift.durationMins / 60).toFixed(1)}h • Grace:{' '}
                   {shift.graceMinutes}m

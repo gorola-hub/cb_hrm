@@ -140,7 +140,7 @@ export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
             className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
               pathname === '/dashboard'
                 ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                : 'text-foreground hover:text-[#ffd700]'
+                : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
             }`}
           >
             Dashboard
@@ -150,7 +150,7 @@ export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
             className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
               pathname === '/leaves'
                 ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                : 'text-foreground hover:text-[#ffd700]'
+                : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
             }`}
           >
             Leaves
@@ -162,7 +162,7 @@ export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
                 className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
                   pathname === '/admin/attendance'
                     ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                    : 'text-foreground hover:text-[#ffd700]'
+                    : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
                 }`}
               >
                 Attendance
@@ -172,7 +172,7 @@ export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
                 className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
                   pathname === '/admin/shifts'
                     ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                    : 'text-foreground hover:text-[#ffd700]'
+                    : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
                 }`}
               >
                 Shifts
@@ -182,7 +182,7 @@ export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
                 className={`relative flex items-center gap-1.5 px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
                   pathname === '/admin/leaves'
                     ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                    : 'text-foreground hover:text-[#ffd700]'
+                    : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
                 }`}
               >
                 <Bell className="w-3.5 h-3.5" />

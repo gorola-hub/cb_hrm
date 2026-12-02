@@ -74,7 +74,7 @@ function getStatusBadge(status: LeaveRequestItem['status']) {
       return {
         label: 'Pending',
         icon: Clock,
-        className: 'bg-amber-400/20 text-amber-500 dark:text-[#ffd700] border-amber-400/30',
+        className: 'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-amber-400/20 dark:text-[#ffd700] dark:border-amber-400/30',
       };
   }
 }
@@ -112,11 +112,11 @@ export function LeaveHistoryList({
   return (
     <div className="space-y-6">
       {!loading && !hasJoiningDate && (
-        <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-400/40 text-xs text-amber-300 font-serif">
-          <AlertCircle className="w-4 h-4 shrink-0 text-[#ffd700] mt-0.5" />
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 dark:bg-amber-500/10 dark:border-amber-400/40 dark:text-amber-300 font-serif">
+          <AlertCircle className="w-4 h-4 shrink-0 text-amber-700 dark:text-[#ffd700] mt-0.5" />
           <span>
             Your joining date is not set yet, so Paid Leave accrual is currently{' '}
-            <strong className="font-mono text-[#ffd700]">0</strong> days. Please contact an
+            <strong className="font-mono text-amber-950 dark:text-[#ffd700]">0</strong> days. Please contact an
             administrator to add your joining date in CRM.
           </span>
         </div>
@@ -134,7 +134,7 @@ export function LeaveHistoryList({
                 <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground font-serif">
                   {b.leaveType.name}
                 </span>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-amber-400/15 text-[#ffd700] border border-amber-400/30 shrink-0">
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-zinc-900 text-[#ffd700] border border-amber-400/60 shrink-0">
                   {b.leaveType.isPaid ? `${b.entitledDays} accrued` : 'Unpaid'}
                 </span>
               </div>
@@ -155,7 +155,7 @@ export function LeaveHistoryList({
                 </span>
                 <span>
                   Pending:{' '}
-                  <strong className="text-amber-500 dark:text-[#ffd700] font-mono">
+                  <strong className="text-amber-700 dark:text-[#ffd700] font-mono">
                     {b.pendingDays}
                   </strong>
                 </span>
@@ -183,7 +183,7 @@ export function LeaveHistoryList({
       <div className="bg-card border border-border rounded-2xl p-6 shadow-xl space-y-4 card-noise">
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div className="flex items-center gap-2.5">
-            <CalendarDays className="w-5 h-5 text-[#ffd700]" />
+            <CalendarDays className="w-5 h-5 text-amber-700 dark:text-[#ffd700]" />
             <h2 className="text-lg font-bold text-foreground font-serif">My Leave Applications</h2>
           </div>
           <span className="text-xs text-muted-foreground font-mono">
@@ -199,7 +199,7 @@ export function LeaveHistoryList({
 
         {loading ? (
           <div className="py-12 flex items-center justify-center text-muted-foreground gap-2 text-sm">
-            <Loader2 className="w-4 h-4 animate-spin text-[#ffd700]" />
+            <Loader2 className="w-4 h-4 animate-spin text-amber-700 dark:text-[#ffd700]" />
             <span>Loading leave applications...</span>
           </div>
         ) : requests.length === 0 ? (
@@ -228,7 +228,7 @@ export function LeaveHistoryList({
                         {badge.label}
                       </span>
                     </div>
-                    <div className="text-xs font-mono text-[#ffd700]">
+                    <div className="text-xs font-mono font-semibold text-amber-700 dark:text-[#ffd700]">
                       {req.startDate === req.endDate
                         ? req.startDate
                         : `${req.startDate} → ${req.endDate}`}{' '}
@@ -237,7 +237,7 @@ export function LeaveHistoryList({
                     <p className="text-xs text-muted-foreground line-clamp-2">{req.reason}</p>
                     {req.adminNotes && (
                       <p className="text-[11px] text-foreground/90 bg-card/60 border border-border rounded-lg px-2.5 py-1.5 mt-1">
-                        <span className="font-semibold text-[#ffd700]">Reviewer Note:</span>{' '}
+                        <span className="font-semibold text-amber-700 dark:text-[#ffd700]">Reviewer Note:</span>{' '}
                         {req.adminNotes}
                         {req.reviewer ? ` — ${req.reviewer.name}` : ''}
                       </p>

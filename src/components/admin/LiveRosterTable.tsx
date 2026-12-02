@@ -69,7 +69,7 @@ function getLiveBadge(entry: RosterEntryItem) {
     case 'ON_BREAK':
       return {
         label: 'On Break',
-        className: 'bg-amber-400/20 text-amber-500 dark:text-[#ffd700] border-amber-400/30',
+        className: 'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-amber-400/20 dark:text-[#ffd700] dark:border-amber-400/30',
       };
     case 'ANOMALY_STALE':
       return {
@@ -97,7 +97,7 @@ function getLiveBadge(entry: RosterEntryItem) {
       if (st === 'HD') {
         return {
           label: 'Half Day (HD)',
-          className: 'bg-amber-400/20 text-amber-500 dark:text-[#ffd700] border-amber-400/30',
+          className: 'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-amber-400/20 dark:text-[#ffd700] dark:border-amber-400/30',
         };
       }
       return {
@@ -193,8 +193,8 @@ export function LiveRosterTable() {
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
           {[
             { label: 'On Shift Now', value: kpis.onShiftCount, icon: Activity, tone: 'text-blue-400' },
-            { label: 'On Break', value: kpis.onBreakCount, icon: Coffee, tone: 'text-[#ffd700]' },
-            { label: 'Late Today', value: kpis.lateCount, icon: Clock, tone: 'text-amber-400' },
+            { label: 'On Break', value: kpis.onBreakCount, icon: Coffee, tone: 'text-amber-700 dark:text-[#ffd700]' },
+            { label: 'Late Today', value: kpis.lateCount, icon: Clock, tone: 'text-amber-700 dark:text-amber-400' },
             { label: 'On Leave', value: kpis.onLeaveCount, icon: UserCheck, tone: 'text-indigo-400' },
             {
               label: 'Stale Anomalies',
@@ -343,7 +343,7 @@ export function LiveRosterTable() {
 
         {loading ? (
           <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="w-4 h-4 animate-spin text-[#ffd700]" />
+            <Loader2 className="w-4 h-4 animate-spin text-amber-700 dark:text-[#ffd700]" />
             <span>Loading live company roster...</span>
           </div>
         ) : roster.length === 0 ? (
@@ -375,7 +375,7 @@ export function LiveRosterTable() {
                             {entry.user.empId}
                           </span>
                         )}
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-400/15 text-[#ffd700] border border-amber-400/30">
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-[#ffd700] border border-amber-400/60">
                           {entry.user.role.code}
                         </span>
                         <span
@@ -384,7 +384,7 @@ export function LiveRosterTable() {
                           {badge.label}
                         </span>
                         {entry.attendance?.isLate && (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 border border-amber-600/30 dark:bg-amber-500/20 dark:text-amber-400 dark:border-amber-500/30">
                             Late +{entry.attendance.lateMinutes}m
                           </span>
                         )}
@@ -418,7 +418,7 @@ export function LiveRosterTable() {
                           }
                           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-card border border-border text-foreground hover:border-[#ffd700]/40 cursor-pointer"
                         >
-                          <Coffee className="w-3.5 h-3.5 text-[#ffd700]" />
+                          <Coffee className="w-3.5 h-3.5 text-amber-700 dark:text-[#ffd700]" />
                           <span>View Breaks ({entry.breaks.length})</span>
                           {isExpanded ? (
                             <ChevronUp className="w-3.5 h-3.5" />
@@ -463,7 +463,7 @@ export function LiveRosterTable() {
                             {formatISTTime(brk.breakStart)} →{' '}
                             {brk.breakEnd ? formatISTTime(brk.breakEnd) : 'Active'}
                           </span>
-                          <span className="text-[#ffd700]">
+                          <span className="text-amber-700 dark:text-[#ffd700] font-semibold">
                             {brk.breakEnd ? `${brk.durationMinutes}m` : 'In Progress'}
                           </span>
                         </div>
@@ -493,7 +493,7 @@ export function LiveRosterTable() {
           <div className="bg-card border border-border rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2">
-                <ShieldAlert className="w-5 h-5 text-[#ffd700]" />
+                <ShieldAlert className="w-5 h-5 text-amber-700 dark:text-[#ffd700]" />
                 <h3 className="text-base font-bold text-foreground font-serif">
                   Immutable Audit Trail — {auditModal.employeeName}
                 </h3>
@@ -510,7 +510,7 @@ export function LiveRosterTable() {
 
             {auditModal.loading ? (
               <div className="py-8 flex justify-center">
-                <Loader2 className="w-5 h-5 animate-spin text-[#ffd700]" />
+                <Loader2 className="w-5 h-5 animate-spin text-amber-700 dark:text-[#ffd700]" />
               </div>
             ) : auditModal.logs.length === 0 ? (
               <p className="text-xs text-muted-foreground py-4">No audit entries found.</p>
@@ -528,7 +528,7 @@ export function LiveRosterTable() {
                       </span>
                     </div>
                     <p className="text-foreground/90">
-                      <strong className="text-[#ffd700]">Reason:</strong> {log.reason}
+                      <strong className="text-amber-700 dark:text-[#ffd700]">Reason:</strong> {log.reason}
                     </p>
                     <div className="font-mono text-[11px] text-muted-foreground">
                       Status: {String(log.previousValues?.status ?? 'NONE')} →{' '}

@@ -84,7 +84,7 @@ export default function AdminShiftsPage() {
 
       {loading ? (
         <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="w-4 h-4 animate-spin text-[#ffd700]" />
+          <Loader2 className="w-4 h-4 animate-spin text-amber-700 dark:text-[#ffd700]" />
           <span>Loading shift catalog and assignments...</span>
         </div>
       ) : (
@@ -113,7 +113,7 @@ export default function AdminShiftsPage() {
                         <span className="text-sm font-bold text-foreground font-serif">
                           {a.user.name}
                         </span>
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-400/15 text-[#ffd700] border border-amber-400/30">
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-[#ffd700] border border-amber-400/60">
                           {a.user.role.code}
                         </span>
                         <span className="text-xs font-bold text-foreground/90">

@@ -178,7 +178,7 @@ export function AdminLeaveBalancesManager() {
 
       {loading ? (
         <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="w-4 h-4 animate-spin text-[#ffd700]" />
+          <Loader2 className="w-4 h-4 animate-spin text-amber-700 dark:text-[#ffd700]" />
           <span>Loading employee leave balances...</span>
         </div>
       ) : (
@@ -197,7 +197,7 @@ export function AdminLeaveBalancesManager() {
                     {emp.user.empId}
                   </span>
                 )}
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-400/15 text-[#ffd700] border border-amber-400/30">
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-[#ffd700] border border-amber-400/60">
                   {emp.user.role.code}
                 </span>
               </div>
@@ -213,7 +213,7 @@ export function AdminLeaveBalancesManager() {
                         {b.leaveType.name}
                       </div>
                       <div className="text-[11px] font-mono text-muted-foreground">
-                        Rem: <strong className="text-[#ffd700]">{b.remainingDays}</strong> /{' '}
+                        Rem: <strong className="text-amber-700 dark:text-[#ffd700]">{b.remainingDays}</strong> /{' '}
                         {b.totalEntitlement} (Used {b.usedDays})
                       </div>
                     </div>
@@ -224,7 +224,7 @@ export function AdminLeaveBalancesManager() {
                         setAdjustedDays(String(b.adjustedDays));
                         setNotes(b.notes ?? '');
                       }}
-                      className="p-2 rounded-lg bg-secondary border border-border text-muted-foreground hover:text-[#ffd700] cursor-pointer"
+                      className="p-2 rounded-lg bg-secondary border border-border text-muted-foreground hover:text-amber-700 dark:hover:text-[#ffd700] cursor-pointer"
                       aria-label={`Edit ${emp.user.name} ${b.leaveType.code}`}
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />

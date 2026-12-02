@@ -72,7 +72,7 @@ export function LeaveRequestModal({
           setFetchedTypes(json.leaveTypes);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -127,7 +127,7 @@ export function LeaveRequestModal({
       <div className="bg-card border border-border rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden p-6 card-noise text-card-foreground space-y-5">
         <div className="flex items-center justify-between border-b border-border pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-[#ffd700]">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-600/30 dark:bg-amber-400/15 dark:border-amber-400/30 flex items-center justify-center text-amber-700 dark:text-[#ffd700]">
               <CalendarPlus className="w-5 h-5" />
             </div>
             <div>
@@ -176,7 +176,7 @@ export function LeaveRequestModal({
               ))}
             </select>
             {selectedType && !selectedType.isPaid && (
-              <p className="text-[11px] text-amber-500 dark:text-[#ffd700] mt-1 font-serif">
+              <p className="text-[11px] text-amber-700 dark:text-[#ffd700] mt-1 font-serif">
                 Unpaid leave type — does not require positive annual balance.
               </p>
             )}
@@ -220,7 +220,7 @@ export function LeaveRequestModal({
 
           <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-secondary border border-border text-xs">
             <span className="text-muted-foreground font-serif">Counted Working Days</span>
-            <span className="font-mono font-bold text-[#ffd700]">
+            <span className="font-mono font-bold text-amber-700 dark:text-[#ffd700]">
               {workingDays} {workingDays === 1 ? 'working day' : 'working days'}
             </span>
           </div>

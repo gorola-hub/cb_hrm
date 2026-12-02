@@ -69,7 +69,7 @@ export function LiveClock() {
 
   return (
     <div className="flex items-center gap-4 bg-card border border-border rounded-2xl px-5 py-3 shadow-lg card-noise text-card-foreground">
-      <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-[#ffd700] shrink-0">
+      <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-600/30 dark:bg-amber-400/15 dark:border-amber-400/30 flex items-center justify-center text-amber-700 dark:text-[#ffd700] shrink-0">
         <Clock className="w-5 h-5" />
       </div>
       <div>

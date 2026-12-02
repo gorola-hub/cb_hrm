@@ -91,7 +91,7 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
         return {
           label: 'HD',
           title: 'Half Day (5h to <8.5h)',
-          className: 'bg-[#ffd700]/20 text-[#ffd700] border border-[#ffd700]/30',
+          className: 'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-[#ffd700]/20 dark:text-[#ffd700] dark:border-[#ffd700]/30',
         };
       case 'A':
         return {
@@ -133,7 +133,7 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
       {/* Month Navigation & Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-[#ffd700]">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-600/30 dark:bg-amber-400/15 dark:border-amber-400/30 flex items-center justify-center text-amber-700 dark:text-[#ffd700]">
             <CalendarIcon className="w-5 h-5" />
           </div>
           <div>
@@ -183,7 +183,7 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
             <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider font-serif">
               Half Day (HD)
             </div>
-            <div className="text-xl font-bold font-mono text-[#ffd700] mt-1">
+            <div className="text-xl font-bold font-mono text-amber-700 dark:text-[#ffd700] mt-1">
               {calendarData.summary.halfDayCount}
             </div>
           </div>
@@ -219,7 +219,7 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
             <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider font-serif">
               Late Arrivals
             </div>
-            <div className="text-xl font-bold font-mono text-[#ffd700] mt-1">
+            <div className="text-xl font-bold font-mono text-amber-700 dark:text-[#ffd700] mt-1">
               {calendarData.summary.lateCount}
             </div>
           </div>
@@ -239,7 +239,7 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
       {loading ? (
         <div className="flex items-center justify-center min-h-[300px]">
           <div className="flex items-center gap-3 text-muted-foreground text-sm font-serif">
-            <Loader2 className="w-5 h-5 animate-spin text-[#ffd700]" />
+            <Loader2 className="w-5 h-5 animate-spin text-amber-700 dark:text-[#ffd700]" />
             <span>Loading monthly calendar...</span>
           </div>
         </div>
@@ -290,7 +290,7 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
                     {day.isLate && (
                       <span
                         title={`Late by ${day.lateMinutes} mins`}
-                        className="w-1.5 h-1.5 rounded-full bg-[#ffd700]"
+                        className="w-1.5 h-1.5 rounded-full bg-amber-600 dark:bg-[#ffd700]"
                       />
                     )}
                   </div>

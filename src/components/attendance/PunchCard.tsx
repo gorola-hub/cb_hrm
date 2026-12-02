@@ -272,7 +272,7 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
     return (
       <div className="bg-card border border-border rounded-2xl p-6 shadow-xl card-noise text-card-foreground">
         <div className="flex items-center justify-center py-12 text-muted-foreground gap-3 font-serif">
-          <Loader2 className="w-5 h-5 animate-spin text-[#ffd700]" />
+          <Loader2 className="w-5 h-5 animate-spin text-amber-700 dark:text-[#ffd700]" />
           <span>Synchronizing shift records...</span>
         </div>
       </div>
@@ -293,8 +293,8 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
               </span>
             )}
             {state === 'ON_BREAK' && (
-              <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#ffd700]/15 text-[#ffd700] border border-[#ffd700]/30">
-                <span className="w-2 h-2 rounded-full bg-[#ffd700] animate-pulse"></span>
+              <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-800 border border-amber-600/30 dark:bg-[#ffd700]/15 dark:text-[#ffd700] dark:border-[#ffd700]/30">
+                <span className="w-2 h-2 rounded-full bg-amber-700 dark:bg-[#ffd700] animate-pulse"></span>
                 On Break
               </span>
             )}
@@ -317,15 +317,15 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
 
         {attendance?.workDate && (
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium bg-secondary px-3 py-1.5 rounded-xl border border-border font-mono">
-            <Calendar className="w-3.5 h-3.5 text-[#ffd700]" />
+            <Calendar className="w-3.5 h-3.5 text-amber-700 dark:text-[#ffd700]" />
             <span>Work Date: {attendance.workDate}</span>
           </div>
         )}
       </div>
 
       {staleNoticeWorkDate && (
-        <div className="flex items-start gap-3 p-3.5 bg-amber-500/10 border border-amber-400/40 rounded-xl text-xs text-amber-300 font-serif">
-          <AlertCircle className="w-4 h-4 shrink-0 text-[#ffd700] mt-0.5" />
+        <div className="flex items-start gap-3 p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 dark:bg-amber-500/10 dark:border-amber-400/40 dark:text-amber-300 font-serif">
+          <AlertCircle className="w-4 h-4 shrink-0 text-amber-700 dark:text-[#ffd700] mt-0.5" />
           <span>
             Your previous shift from <strong className="font-mono">{staleNoticeWorkDate}</strong>{' '}
             exceeded 16 hours without punching out and has been flagged as stale for admin
@@ -373,7 +373,7 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
                 {formatISTTime(attendance?.firstPunchIn)}
               </div>
               {attendance?.isLate && (
-                <div className="text-xs text-[#ffd700] mt-1 font-serif font-medium">
+                <div className="text-xs text-amber-700 dark:text-[#ffd700] mt-1 font-serif font-medium">
                   Late by {attendance.lateMinutes} mins
                 </div>
               )}
@@ -434,7 +434,7 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="bg-secondary border border-border rounded-xl p-4">
               <div className="text-xs text-muted-foreground font-serif">Break Started (IST)</div>
-              <div className="text-xl font-bold font-mono text-[#ffd700] mt-1">
+              <div className="text-xl font-bold font-mono text-amber-700 dark:text-[#ffd700] mt-1">
                 {formatISTTime(activeBreak?.breakStart)}
               </div>
               <div className="text-xs text-muted-foreground mt-1 font-serif">Break in progress</div>
@@ -442,7 +442,7 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
 
             <div className="bg-secondary border border-border rounded-xl p-4">
               <div className="text-xs text-muted-foreground font-serif">Current Break Duration</div>
-              <div className="text-xl font-bold font-mono text-[#ffd700] mt-1 tabular-nums">
+              <div className="text-xl font-bold font-mono text-amber-700 dark:text-[#ffd700] mt-1 tabular-nums">
                 {elapsedBreak}
               </div>
               <div className="text-xs text-muted-foreground mt-1 font-serif">Live break counter</div>
@@ -528,7 +528,7 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
                   </span>
                 )}
                 {attendance.status === 'HD' && (
-                  <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-[#ffd700]/20 text-[#ffd700] border border-[#ffd700]/30">
+                  <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-amber-500/15 text-amber-800 border border-amber-600/30 dark:bg-[#ffd700]/20 dark:text-[#ffd700] dark:border-[#ffd700]/30">
                     Half Day
                   </span>
                 )}
@@ -557,7 +557,7 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
               </span>
             </div>
             {attendance.isLate && (
-              <span className="text-[#ffd700] font-medium">
+              <span className="text-amber-700 dark:text-[#ffd700] font-medium">
                 Marked Late: {attendance.lateMinutes} mins
               </span>
             )}

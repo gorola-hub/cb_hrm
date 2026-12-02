@@ -26,7 +26,7 @@ export function DayDetailModal({ day, onClose }: DayDetailModalProps) {
       case 'P':
         return { label: 'Present (Full Day)', color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' };
       case 'HD':
-        return { label: 'Half Day', color: 'bg-[#ffd700]/20 text-[#ffd700] border border-[#ffd700]/30' };
+        return { label: 'Half Day', color: 'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-[#ffd700]/20 dark:text-[#ffd700] dark:border-[#ffd700]/30' };
       case 'A':
         return { label: 'Absent', color: 'bg-rose-500/20 text-rose-400 border-rose-500/30' };
       case 'LV':
@@ -50,8 +50,8 @@ export function DayDetailModal({ day, onClose }: DayDetailModalProps) {
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-[#ffd700]">
-              <Calendar className="w-5 h-5 text-[#ffd700]" />
+            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-600/30 dark:bg-amber-400/15 dark:border-amber-400/30 flex items-center justify-center text-amber-700 dark:text-[#ffd700]">
+              <Calendar className="w-5 h-5 text-amber-700 dark:text-[#ffd700]" />
             </div>
             <div>
               <h3 className="text-lg font-bold text-foreground font-serif">
@@ -99,7 +99,7 @@ export function DayDetailModal({ day, onClose }: DayDetailModalProps) {
               {formatISTTime(day.firstPunchIn)}
             </div>
             {day.isLate && (
-              <div className="text-xs text-[#ffd700] mt-1 font-serif font-medium">
+              <div className="text-xs text-amber-700 dark:text-[#ffd700] mt-1 font-serif font-medium">
                 Tardy by {day.lateMinutes} mins
               </div>
             )}
@@ -154,7 +154,7 @@ export function DayDetailModal({ day, onClose }: DayDetailModalProps) {
                   <span className="text-foreground">
                     {formatISTTime(brk.breakStart)} &rarr; {formatISTTime(brk.breakEnd)}
                   </span>
-                  <span className="text-[#ffd700] font-bold">
+                  <span className="text-amber-700 dark:text-[#ffd700] font-bold">
                     {brk.durationMinutes} mins
                   </span>
                 </div>
