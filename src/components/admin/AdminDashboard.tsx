@@ -19,6 +19,7 @@ import {
 import { LiveClock } from '@/components/attendance/LiveClock';
 import { AttendanceDonutChart } from '@/components/admin/AttendanceDonutChart';
 import { formatISTTime, formatSecondsAsDuration } from '@/lib/dateUtils';
+import { extractApiErrorMessage } from '@/lib/apiError';
 
 interface DashboardKpis {
   totalEmployees: number;
@@ -132,7 +133,7 @@ export function AdminDashboard() {
       if (res.ok && json.success && json.data) {
         setData(json.data);
       } else {
-        setError(json.error || 'Failed to load admin dashboard');
+        setError(extractApiErrorMessage(json.error, 'Failed to load admin dashboard'));
       }
     } catch {
       setError('Network error while loading admin dashboard');

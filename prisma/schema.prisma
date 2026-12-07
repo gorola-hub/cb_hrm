@@ -291,12 +291,13 @@ model Holiday {
 
 model AttendanceAuditLog {
   id                 String   @id @default(cuid())
-  attendanceRecordId String
+  attendanceRecordId String?
   employeeId         String?
   adminId            String
   changedByRole      String?
   category           String   @default("ATTENDANCE")
   source             String   @default("DIRECT_EDIT")
+  workDate           String?
   fieldChanged       String?
   oldValue           String?  @db.Text
   newValue           String?  @db.Text
@@ -305,13 +306,14 @@ model AttendanceAuditLog {
   reason             String
   createdAt          DateTime @default(now())
 
-  attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
-  employee         User?            @relation("EmployeeAuditTargets", fields: [employeeId], references: [id])
-  admin            User             @relation("AdminAuditLogs", fields: [adminId], references: [id])
+  attendanceRecord AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+  employee         User?             @relation("EmployeeAuditTargets", fields: [employeeId], references: [id])
+  admin            User              @relation("AdminAuditLogs", fields: [adminId], references: [id])
 
   @@index([attendanceRecordId])
   @@index([employeeId, createdAt])
   @@index([category, createdAt])
+  @@index([workDate, createdAt])
   @@map("hrm_attendance_audit_logs")
 }
 

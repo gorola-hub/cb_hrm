@@ -9,6 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatISTTime, fromISTDateTimeLocal, toISTDateTimeLocal } from '@/lib/dateUtils';
+import { extractApiErrorMessage } from '@/lib/apiError';
 
 type StatusFilter = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
 
@@ -106,7 +107,7 @@ export function AdminBreakRegularizationTable({
         }
         setEditedBreaks(initialEdits);
       } else {
-        setError(json.error?.message || json.error || 'Failed to load break regularization requests');
+        setError(extractApiErrorMessage(json.error, 'Failed to load break regularization requests'));
       }
     } catch {
       setError('Network error while loading break regularization requests');
@@ -148,7 +149,7 @@ export function AdminBreakRegularizationTable({
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setError(json.error?.message || json.error || 'Failed to approve break regularization');
+        setError(extractApiErrorMessage(json.error, 'Failed to approve break regularization'));
         return;
       }
       notifyNavbar();
@@ -178,7 +179,7 @@ export function AdminBreakRegularizationTable({
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setRejectError(json.error?.message || json.error || 'Failed to reject break request');
+        setRejectError(extractApiErrorMessage(json.error, 'Failed to reject break request'));
         return;
       }
       setRejectTarget(null);

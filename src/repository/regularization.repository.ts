@@ -1,8 +1,10 @@
 import { prisma } from '@/lib/prisma';
 import { RegularizationStatus } from '@prisma/client';
+import { formatISTTime } from '@/lib/dateUtils';
 import {
   applyRegularizationTx,
   RegularizeAttendanceTxParams,
+  writeFieldAuditLogsTx,
 } from '@/repository/adminAttendance.repository';
 
 const regularizationInclude = {
@@ -112,15 +114,49 @@ export async function rejectRegularizationRequestRecord(
   adminId: string,
   adminNotes: string
 ) {
-  return prisma.regularizationRequest.update({
-    where: { id },
-    data: {
-      status: 'REJECTED',
-      reviewedBy: adminId,
-      reviewedAt: new Date(),
-      adminNotes,
-    },
-    include: regularizationInclude,
+  return prisma.$transaction(async (tx) => {
+    const request = await tx.regularizationRequest.update({
+      where: { id },
+      data: {
+        status: 'REJECTED',
+        reviewedBy: adminId,
+        reviewedAt: new Date(),
+        adminNotes,
+      },
+      include: regularizationInclude,
+    });
+
+    await writeFieldAuditLogsTx(tx, {
+      attendanceRecordId: request.attendanceRecordId ?? null,
+      workDate: request.workDate,
+      employeeId: request.userId,
+      adminId,
+      source: 'REQUEST_REJECTION',
+      reason: adminNotes,
+      previousValues: {
+        requestId: request.id,
+        workDate: request.workDate,
+        status: 'PENDING',
+        requestedPunchIn: request.requestedPunchIn.toISOString(),
+        requestedPunchOut: request.requestedPunchOut.toISOString(),
+      },
+      newValues: {
+        requestId: request.id,
+        workDate: request.workDate,
+        status: 'REJECTED',
+        adminNotes,
+      },
+      diffs: [
+        {
+          category: 'ATTENDANCE',
+          fieldChanged: 'Regularization Request',
+          oldValue: `PENDING (${formatISTTime(request.requestedPunchIn)} -> ${formatISTTime(request.requestedPunchOut)})`,
+          newValue: 'REJECTED',
+        },
+      ],
+    });
+
+    return request;
   });
 }
 

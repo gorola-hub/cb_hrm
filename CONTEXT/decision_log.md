@@ -360,6 +360,39 @@ Previously, only Administrators could initiate attendance corrections via the `[
 - Separating `hrm_break_regularization_requests` from `hrm_regularization_requests` cleanly isolates punch regularization from break-record edits (especially for live `IN_PROGRESS` shifts).
 - Recording granular field-level audit rows in `hrm_attendance_audit_logs` ensures full accountability across Admins and future HR roles.
 
+---
+
+### Decision 17: Regularization Modal UX, Exact-Change Audit Diff Precision & Admin Rejection Audit Logging
+
+**Date:** 2026-12-08  
+**Status:** Accepted  
+
+#### Context
+1. **Admin Calendar Action Clarity & Card Layout (`DayDetailModal`, `AttendanceEditModal`, `EmployeeCalendarModal`, `LiveRosterTable`):**
+   - Admins opening `DayDetailModal` from an employee's calendar saw a button labeled **`Regularize Attendance`**, even though `AttendanceEditModal` edits both attendance punches/status and individual break intervals.
+   - Summary stat cards on the left of `DayDetailModal` were short relative to the split action column on the right, and modal cards / break lists had fixed `max-h-* overflow-y-auto` inner scrollbars instead of expanding cleanly with content in both Admin and non-Admin views.
+2. **Spurious & Derived Audit Log Rows (`hrm_attendance_audit_logs`):**
+   - `AttendanceEditModal` uses minute-precision `<input type="datetime-local">` controls, which stripped seconds/milliseconds from untouched DB timestamps (`firstPunchIn`, `lastPunchOut`, `BreakRecord` start/end). `buildAttendanceAndBreakDiffs()` compared raw millisecond `.getTime()` values and emitted false-positive audit rows whose `oldValue` and `newValue` rendered identically (e.g., `23:34 IST -> 23:34 IST`, `Break #2: 00:11 -> 03:01 (170m) -> 00:11 -> 03:01 (170m)`).
+   - Editing or approving a break interval also logged a redundant derived `Total Break Minutes` row alongside the changed break row.
+3. **Missing Rejection Audit Trail:**
+   - Admin rejections (`POST /api/admin/regularizations/[id]/reject` and `POST /api/admin/break-regularizations/[id]/reject`) enforced a mandatory `adminNotes` reason on the request table, but did not record an immutable entry in `hrm_attendance_audit_logs`. Moreover, `AttendanceAuditLog.attendanceRecordId` was non-nullable, preventing rejection logging on absent days with no `AttendanceRecord` yet.
+
+#### Decision
+1. **Modal Labels & Auto-Expanding Card Layout (Admin & Non-Admin):**
+   - Rename the Admin trigger and edit modal title to **`Regularize Attendance & Breaks`**.
+   - Increase left-side summary card heights (`p-4 min-h-[88px]`) in `DayDetailModal`, move action buttons (`Regularize Attendance & Breaks`, `Request Regularization`, `Request Break Regularization`) to the **bottom** of a single-column (`max-w-2xl`) card instead of a right-side split, remove fixed `max-h-* overflow-y-auto` from modal cards and break lists (`DayDetailModal`, `AttendanceEditModal`, `EmployeeCalendarModal`, and `LiveRosterTable`'s audit modal), and rely on outer backdrop scrolling (`overflow-y-auto` + `my-auto`) so cards expand naturally based on content.
+2. **Exact-Change Diffing (Minute Precision & No Derived Totals):**
+   - Preserve original sub-minute ISO timestamps on untouched fields/breaks in `AttendanceEditModal` and omit `breaks` when `breaksModified` is false.
+   - Compare timestamps at IST minute granularity (`toISTDateTimeLocal`) in `buildAttendanceAndBreakDiffs()`, match unchanged breaks across any index shift before pairing edits/adds/removes, and omit derived `Total Break Minutes` rows whenever break intervals changed (retaining `Total Break Minutes` logging only for manual `totalBreakMinutesOverride` edits with no break interval changes).
+3. **Nullable `attendanceRecordId`, `workDate`, and Admin Rejection Logging (`20261208035000_audit_log_nullable_record_and_work_date`):**
+   - Alter `hrm_attendance_audit_logs` (`hrm_*`-only migration) to make `attendanceRecordId` nullable (`ON DELETE SET NULL`) and add `workDate TEXT` + `@@index([workDate, createdAt])`.
+   - Record every Admin rejection (`source = "REQUEST_REJECTION"`, `category = "ATTENDANCE" | "BREAK"`, `newValue = "REJECTED"`, mandatory `reason = adminNotes`, `adminId` = actor user ID, `changedByRole` = actor role code) inside the same Prisma transaction as the request status update — also preparing `hrm_attendance_audit_logs` to host future Leave approval/rejection/balance audit logs in the same unified ledger.
+
+#### Rationale
+- Keeps the Audit History ledger clean, noise-free, and strictly focused on what actually changed.
+- Ensures full accountability for both approvals and rejections (even on unpunched absent days) while preserving `adminId` as the exact actor `user.id` alongside `changedByRole`.
+
+
 
 
 

@@ -1219,5 +1219,25 @@ Developer pushes to `main` $\rightarrow$ GitHub Actions spins up clean PostgreSQ
 - [x] Run `npm run ci:quality` in `cb_hrm` (`db:verify-migrations && typecheck && lint && test:run && build` — 45/45 test files, 208/208 tests, 0 errors, 0 warnings) and `npm run db:verify-migrations && npm test -- src/tests/verifyMigrations.test.ts` in `cb_crm` (14 CRM migrations + 5/5 tests) — 100% pass.
 - [x] Mark Phase 12 complete in `CONTEXT/current_state.md` and confirm live `cb_crm` DB remains completely unaffected by tests (`12` attendance rows, `0` break regularization rows).
 
+#### Step 12.6: Regularization Modal UX, Exact-Change Audit Diffs & Admin Rejection Audit Logging (RED → GREEN — Decision 17)
+- [x] **Migration (`20261208035000_audit_log_nullable_record_and_work_date`):**
+  - Strictly `hrm_*`-scoped (`npm run db:verify-migrations` verified): made `hrm_attendance_audit_logs.attendanceRecordId` nullable (`ON DELETE SET NULL`) and added `workDate TEXT` + `@@index([workDate, createdAt])` so absent-day rejections (and future Leave audit entries) are stored in the same ledger.
+- [x] **RED → GREEN Audit & UI Fixes:**
+  - `src/components/attendance/DayDetailModal.tsx` & `src/components/admin/AttendanceEditModal.tsx`: Renamed Admin trigger and edit modal title to **`Regularize Attendance & Breaks`**, converted `DayDetailModal` to a single-column (`max-w-2xl`) vertical layout with taller summary cards (`p-4 min-h-[88px]`) and action buttons placed at the bottom (removing the right-side split column for both Admin and non-Admin views), preserved sub-minute ISO timestamps on untouched fields/breaks (`breaksModified` guard), and removed internal card/break-list scrollbars (`max-h-* overflow-y-auto`) across `DayDetailModal`, `AttendanceEditModal`, `EmployeeCalendarModal`, and `LiveRosterTable` audit modal so cards expand dynamically with content.
+  - `src/lib/apiError.ts`, `src/components/admin/AdminRegularizationTable.tsx`, `src/components/admin/AdminBreakRegularizationTable.tsx`, `src/components/admin/AdminAuditLogTable.tsx`, & `src/components/admin/AdminDashboard.tsx`: Added `extractApiErrorMessage()` to safely render `{ code, message }` API errors as strings instead of crashing React.
+  - `src/repository/adminAttendance.repository.ts`, `src/repository/regularization.repository.ts`, `src/repository/breakRegularization.repository.ts`, & `src/components/admin/AdminAuditLogTable.tsx`: Fixed `buildAttendanceAndBreakDiffs` to compare at IST minute granularity and match unchanged breaks across indices, stopped logging derived `Total Break Minutes` when break intervals changed, and logged transactional `REQUEST_REJECTION` entries (with mandatory `adminNotes` reason and `workDate`) on Admin rejection of both Attendance and Break regularization requests.
+  - Verified with TDD unit/integration/UI suites (`src/tests/regularizationAuditLog.test.ts` + `src/tests/breakRegularizationUi.test.tsx`) and full `npm run ci:quality`.
+
+---
+
+## 16. Session Note (2026-12-08)
+- **What was completed in this session (TDD, Decision 17):**
+  - **Admin & Employee Calendar Card Layout (`DayDetailModal`, `AttendanceEditModal`, `EmployeeCalendarModal`, `LiveRosterTable`):** Renamed Admin regularization trigger and edit modal to **`Regularize Attendance & Breaks`**, increased summary card height (`p-4 min-h-[88px]`), moved all regularization action buttons (`Regularize Attendance & Breaks`, `Request Regularization`, `Request Break Regularization`) to the **bottom** of a single-column `max-w-2xl` card, and eliminated internal card/break-list scrollbars (`max-h-* overflow-y-auto`) so cards expand based on content across both Admin and non-Admin panels.
+  - **Audit History Accuracy & Rejection Logging:** Prevented false-positive diffs caused by `datetime-local` sub-minute truncation (`AttendanceEditModal` preserves original ISO timestamps for untouched fields/breaks; `buildAttendanceAndBreakDiffs` compares at IST minute precision and matches unchanged breaks across indices), stopped storing derived `Total Break Minutes` rows when break intervals changed, added migration `20261208035000_audit_log_nullable_record_and_work_date` (nullable `attendanceRecordId` + `workDate`), and logged all Admin Attendance/Break rejections (`REQUEST_REJECTION`) with mandatory `reason` in `hrm_attendance_audit_logs` + `AdminAuditLogTable`.
+  - **Structured API Error Fix:** Added `src/lib/apiError.ts` (`extractApiErrorMessage`) to prevent `{ code, message }` API error objects from crashing React in `AdminRegularizationTable` and sibling admin views.
+  - **Docs Synchronized:** Updated `cb_hrm/CONTEXT/` (`decision_log.md`, `database_schema.md`, `current_state.md`, `test_scenarios.md`, `project_data.md`, `CLIENT_OPERATIONAL_GUIDE.md`) and `cb_crm/CONTEXT/database_schema.md`.
+  - **Not changed in this session (deferred):** Role/permission gating for future `HR` access to `/admin/regularizations` (`adminId` already stores the exact actor `users.id` alongside `changedByRole`).
+
+
 
 

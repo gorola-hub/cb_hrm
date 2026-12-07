@@ -9,7 +9,7 @@ import {
   formatBreakRangeForAudit,
   writeFieldAuditLogsTx,
 } from '@/repository/adminAttendance.repository';
-import { evaluateAttendanceStatus } from '@/lib/dateUtils';
+import { evaluateAttendanceStatus, formatISTTime } from '@/lib/dateUtils';
 
 const breakRegularizationInclude = {
   user: {
@@ -128,15 +128,55 @@ export async function rejectBreakRegularizationRequestRecord(
   adminId: string,
   adminNotes: string
 ) {
-  return prisma.breakRegularizationRequest.update({
-    where: { id },
-    data: {
-      status: 'REJECTED',
-      reviewedBy: adminId,
-      reviewedAt: new Date(),
-      adminNotes,
-    },
-    include: breakRegularizationInclude,
+  return prisma.$transaction(async (tx) => {
+    const request = await tx.breakRegularizationRequest.update({
+      where: { id },
+      data: {
+        status: 'REJECTED',
+        reviewedBy: adminId,
+        reviewedAt: new Date(),
+        adminNotes,
+      },
+      include: breakRegularizationInclude,
+    });
+
+    const requestedSummary =
+      request.action === 'DELETE'
+        ? 'PENDING (DELETE)'
+        : `PENDING (${request.action}: ${formatISTTime(request.requestedBreakStart)} -> ${formatISTTime(request.requestedBreakEnd)})`;
+
+    await writeFieldAuditLogsTx(tx, {
+      attendanceRecordId: request.attendanceRecordId,
+      workDate: request.workDate,
+      employeeId: request.userId,
+      adminId,
+      source: 'REQUEST_REJECTION',
+      reason: adminNotes,
+      previousValues: {
+        requestId: request.id,
+        workDate: request.workDate,
+        action: request.action,
+        status: 'PENDING',
+        requestedBreakStart: request.requestedBreakStart?.toISOString() ?? null,
+        requestedBreakEnd: request.requestedBreakEnd?.toISOString() ?? null,
+      },
+      newValues: {
+        requestId: request.id,
+        workDate: request.workDate,
+        status: 'REJECTED',
+        adminNotes,
+      },
+      diffs: [
+        {
+          category: 'BREAK',
+          fieldChanged: 'Break Regularization Request',
+          oldValue: requestedSummary,
+          newValue: 'REJECTED',
+        },
+      ],
+    });
+
+    return request;
   });
 }
 
@@ -263,15 +303,6 @@ export async function approveBreakRegularizationInTransaction(params: {
       },
     });
 
-    if (beforeAtt.totalBreakMinutes !== updatedAtt.totalBreakMinutes) {
-      diffs.push({
-        category: 'BREAK',
-        fieldChanged: 'Total Break Minutes',
-        oldValue: `${beforeAtt.totalBreakMinutes}m`,
-        newValue: `${updatedAtt.totalBreakMinutes}m`,
-      });
-    }
-
     if (beforeAtt.status !== updatedAtt.status) {
       diffs.push({
         category: 'ATTENDANCE',
@@ -298,6 +329,7 @@ export async function approveBreakRegularizationInTransaction(params: {
 
     const auditLogs = await writeFieldAuditLogsTx(tx, {
       attendanceRecordId: updatedAtt.id,
+      workDate: updatedAtt.workDate,
       employeeId: params.employeeId,
       adminId: params.adminId,
       source: 'REQUEST_APPROVAL',

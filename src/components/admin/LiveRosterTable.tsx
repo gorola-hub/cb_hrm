@@ -615,8 +615,11 @@ export function LiveRosterTable() {
 
       {/* Immutable Audit Trail Modal */}
       {auditModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-card border border-border rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+        <div
+          data-lenis-prevent
+          className="fixed inset-0 z-50 flex justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-sm overflow-y-auto"
+        >
+          <div className="bg-card border border-border rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 my-auto">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="w-5 h-5 text-amber-700 dark:text-[#ffd700]" />
@@ -641,7 +644,7 @@ export function LiveRosterTable() {
             ) : auditModal.logs.length === 0 ? (
               <p className="text-xs text-muted-foreground py-4">No audit entries found.</p>
             ) : (
-              <div className="space-y-3 max-h-96 overflow-y-auto">
+              <div className="space-y-3">
                 {auditModal.logs.map((log) => (
                   <div
                     key={log.id}

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { History, Loader2, RefreshCw, Search } from 'lucide-react';
+import { extractApiErrorMessage } from '@/lib/apiError';
 
 type CategoryFilter = 'ALL' | 'ATTENDANCE' | 'BREAK';
 
@@ -10,6 +11,7 @@ export interface AuditLedgerRow {
   category: string;
   source: string;
   changedByRole: string | null;
+  workDate?: string | null;
   fieldChanged: string;
   oldValue: string | null;
   newValue: string | null;
@@ -68,7 +70,7 @@ export function AdminAuditLogTable() {
       if (res.ok && json.success) {
         setLogs(json.logs ?? []);
       } else {
-        setError(json.error?.message || json.error || 'Failed to load regularization audit logs');
+        setError(extractApiErrorMessage(json.error, 'Failed to load regularization audit logs'));
       }
     } catch {
       setError('Network error while loading regularization audit logs');
@@ -87,12 +89,13 @@ export function AdminAuditLogTable() {
     return logs.filter((row) => {
       const empName = `${row.employee.alias ?? ''} ${row.employee.name}`.toLowerCase();
       const actorName = `${row.admin.alias ?? ''} ${row.admin.name}`.toLowerCase();
+      const shiftDate = row.workDate || row.attendanceRecord?.workDate || '';
       return (
         empName.includes(q) ||
         actorName.includes(q) ||
         row.fieldChanged.toLowerCase().includes(q) ||
         row.reason.toLowerCase().includes(q) ||
-        (row.attendanceRecord?.workDate ?? '').includes(q)
+        shiftDate.includes(q)
       );
     });
   }, [logs, searchQuery]);
@@ -194,12 +197,15 @@ export function AdminAuditLogTable() {
                 const actorDisplay = row.admin.alias || row.admin.name;
                 const roleDisplay = row.changedByRole || row.admin.role?.code || 'ADMIN';
                 const empDisplay = row.employee.alias || row.employee.name;
+                const shiftDate = row.workDate || row.attendanceRecord?.workDate;
+                const isRejection =
+                  row.source === 'REQUEST_REJECTION' || row.newValue === 'REJECTED';
                 return (
                   <tr key={row.id} className="hover:bg-secondary/30 transition">
                     <td className="py-3 px-4 font-mono whitespace-nowrap text-muted-foreground">
                       <div>{new Date(row.createdAt).toLocaleString()}</div>
-                      {row.attendanceRecord?.workDate && (
-                        <div className="text-[10px]">Shift: {row.attendanceRecord.workDate}</div>
+                      {shiftDate && (
+                        <div className="text-[10px]">Shift: {shiftDate}</div>
                       )}
                     </td>
                     <td className="py-3 px-4 font-semibold text-foreground whitespace-nowrap">
@@ -226,7 +232,13 @@ export function AdminAuditLogTable() {
                     <td className="py-3 px-4 font-mono text-rose-700 dark:text-rose-400">
                       {row.oldValue ?? 'None'}
                     </td>
-                    <td className="py-3 px-4 font-mono text-emerald-700 dark:text-emerald-400">
+                    <td
+                      className={`py-3 px-4 font-mono ${
+                        isRejection
+                          ? 'text-rose-700 dark:text-rose-400 font-bold'
+                          : 'text-emerald-700 dark:text-emerald-400'
+                      }`}
+                    >
                       {row.newValue ?? 'None'}
                     </td>
                     <td className="py-3 px-4 text-foreground/90 max-w-xs">{row.reason}</td>

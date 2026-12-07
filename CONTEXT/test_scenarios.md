@@ -456,8 +456,8 @@ All API endpoints and form validations must return standardized JSON error envel
 #### `TS-ADM-CAL-REG-001`: Admin Direct Regularization from Employee Monthly Calendar Modal
 - **Given:** Admin opens `EmployeeCalendarModal` for a broker and clicks a day cell (`A`, `P`, `HD`, `ANOMALY_STALE`, `IN_PROGRESS`, or `LV`/`WO`) to open `DayDetailModal`.
 - **When / Then:**
-  - `DayDetailModal` hides the employee request button and shows Admin **`Regularize Attendance`** trigger.
-  - Clicking **`Regularize Attendance`** opens `<AttendanceEditModal />` pre-filled with that day's punches, breaks, and status (`POST /api/admin/attendance/regularize`), updates the DB inside a transaction, and refreshes the calendar immediately.
+  - `DayDetailModal` hides the employee request button and shows Admin **`Regularize Attendance & Breaks`** trigger (with taller summary cards and auto-expanding card layout without internal scrollbars in both Admin and non-Admin panels).
+  - Clicking **`Regularize Attendance & Breaks`** opens `<AttendanceEditModal />` pre-filled with that day's punches, breaks, and status (`POST /api/admin/attendance/regularize`), updates the DB inside a transaction, and refreshes the calendar immediately.
   - Security gate: non-admin (`BROKER`/`ACCOUNTANT`) calling `POST /api/admin/attendance/regularize` continues to receive `403 AUTH_FORBIDDEN`.
 
 #### `TS-BRK-REG-001`: Employee Break Regularization Request (`ADD` / `EDIT` / `DELETE`) on Closed & `ANOMALY_STALE` Shifts
@@ -479,7 +479,7 @@ All API endpoints and form validations must return standardized JSON error envel
   - Overlapping an existing break on the same shift → `400 REG_OVERLAPPING_BREAKS`.
   - Duplicate `PENDING` break request for the same `(userId, breakRecordId)` or identical `ADD` → `409 REG_DUPLICATE_PENDING`.
   - Non-admin attempting `POST /api/admin/break-regularizations/[id]/approve`, `POST /api/admin/attendance/regularize`, or `GET /api/admin/audit-logs` → `403 AUTH_FORBIDDEN`.
-  - `ADMIN` performing a direct edit or approving any Attendance or Break request writes **one immutable `hrm_attendance_audit_logs` row per changed field** recording `adminId` (actor), `changedByRole`, `employeeId`, `category`, `source`, `fieldChanged`, `oldValue`, `newValue`, `reason`, and `createdAt`; `GET /api/admin/audit-logs` exposes these strictly read-only with no update/delete endpoints.
+  - `ADMIN` performing a direct edit or approving/rejecting any Attendance or Break request writes **one immutable `hrm_attendance_audit_logs` row per actually changed field** (minute-precision comparison, no false diffs from sub-minute truncation, no derived `Total Break Minutes` row when break intervals changed, and mandatory `reason` on rejections even when `attendanceRecordId` is null) recording `adminId` (actor user ID), `changedByRole`, `employeeId`, `category`, `source` (`DIRECT_EDIT` | `REQUEST_APPROVAL` | `REQUEST_REJECTION`), `workDate`, `fieldChanged`, `oldValue`, `newValue`, `reason`, and `createdAt`; `GET /api/admin/audit-logs` exposes these strictly read-only with no update/delete endpoints.
 
 #### `TS-BRK-REG-004`: Admin Direct Break Editing in `AttendanceEditModal` & 2-Tab `/admin/regularizations`
 - **Given:** Admin opens `AttendanceEditModal` (from `/admin/attendance` OR Employee Calendar `DayDetailModal`), or opens `/admin/regularizations`.

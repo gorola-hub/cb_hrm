@@ -5,7 +5,7 @@ import {
   DEFAULT_SHIFT_ELIGIBLE_ROLES,
   EXCLUDED_SHIFT_ASSIGNMENT_ROLES,
 } from '@/lib/constants';
-import { formatISTTime } from '@/lib/dateUtils';
+import { formatISTTime, toISTDateTimeLocal } from '@/lib/dateUtils';
 import { AttendanceStatus, BreakRecord, Prisma } from '@prisma/client';
 
 const attendanceWithRelations = {
@@ -286,11 +286,12 @@ export function formatBreakRangeForAudit(brk: {
 export async function writeFieldAuditLogsTx(
   tx: Prisma.TransactionClient,
   params: {
-    attendanceRecordId: string;
+    attendanceRecordId: string | null;
+    workDate?: string | null;
     employeeId: string;
     adminId: string;
     changedByRole?: string;
-    source: 'DIRECT_EDIT' | 'REQUEST_APPROVAL';
+    source: 'DIRECT_EDIT' | 'REQUEST_APPROVAL' | 'REQUEST_REJECTION';
     reason: string;
     previousValues: Prisma.InputJsonValue;
     newValues: Prisma.InputJsonValue;
@@ -323,6 +324,7 @@ export async function writeFieldAuditLogsTx(
     const row = await tx.attendanceAuditLog.create({
       data: {
         attendanceRecordId: params.attendanceRecordId,
+        workDate: params.workDate ?? null,
         employeeId: params.employeeId,
         adminId: params.adminId,
         changedByRole: actorRole,
@@ -362,6 +364,76 @@ export async function writeFieldAuditLogsTx(
   return createdLogs;
 }
 
+function isSameISTMinute(a?: Date | null, b?: Date | null): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return toISTDateTimeLocal(a) === toISTDateTimeLocal(b);
+}
+
+function buildBreakDiffs(
+  beforeBreaks: BreakRecord[],
+  afterBreaks: BreakRecord[]
+): AuditFieldDiffEntry[] {
+  const matchedBefore = new Set<number>();
+  const matchedAfter = new Set<number>();
+
+  // First pass: match unchanged breaks at minute granularity so adding/removing elsewhere does not shift indices
+  for (let ai = 0; ai < afterBreaks.length; ai++) {
+    const nextBrk = afterBreaks[ai];
+    const bi = beforeBreaks.findIndex(
+      (prevBrk, idx) =>
+        !matchedBefore.has(idx) &&
+        isSameISTMinute(prevBrk.breakStart, nextBrk.breakStart) &&
+        isSameISTMinute(prevBrk.breakEnd, nextBrk.breakEnd)
+    );
+    if (bi !== -1) {
+      matchedBefore.add(bi);
+      matchedAfter.add(ai);
+    }
+  }
+
+  const unmatchedBefore = beforeBreaks
+    .map((brk, idx) => ({ brk, idx }))
+    .filter(({ idx }) => !matchedBefore.has(idx));
+  const unmatchedAfter = afterBreaks
+    .map((brk, idx) => ({ brk, idx }))
+    .filter(({ idx }) => !matchedAfter.has(idx));
+
+  const diffs: AuditFieldDiffEntry[] = [];
+  const pairCount = Math.min(unmatchedBefore.length, unmatchedAfter.length);
+
+  for (let p = 0; p < pairCount; p++) {
+    const prev = unmatchedBefore[p];
+    const next = unmatchedAfter[p];
+    diffs.push({
+      category: 'BREAK',
+      fieldChanged: `Break #${next.idx + 1}`,
+      oldValue: formatBreakRangeForAudit(prev.brk),
+      newValue: formatBreakRangeForAudit(next.brk),
+    });
+  }
+
+  for (let p = pairCount; p < unmatchedAfter.length; p++) {
+    diffs.push({
+      category: 'BREAK',
+      fieldChanged: 'Break Added',
+      oldValue: 'None',
+      newValue: formatBreakRangeForAudit(unmatchedAfter[p].brk),
+    });
+  }
+
+  for (let p = pairCount; p < unmatchedBefore.length; p++) {
+    diffs.push({
+      category: 'BREAK',
+      fieldChanged: 'Break Removed',
+      oldValue: formatBreakRangeForAudit(unmatchedBefore[p].brk),
+      newValue: 'Removed',
+    });
+  }
+
+  return diffs;
+}
+
 function buildAttendanceAndBreakDiffs(params: {
   beforeRecord: {
     firstPunchIn: Date;
@@ -380,6 +452,7 @@ function buildAttendanceAndBreakDiffs(params: {
 }): AuditFieldDiffEntry[] {
   const diffs: AuditFieldDiffEntry[] = [];
   const { beforeRecord, afterRecord, beforeBreaks, afterBreaks } = params;
+  const breakDiffs = buildBreakDiffs(beforeBreaks, afterBreaks);
 
   if (!beforeRecord) {
     diffs.push({
@@ -403,7 +476,7 @@ function buildAttendanceAndBreakDiffs(params: {
       newValue: afterRecord.status,
     });
   } else {
-    if (beforeRecord.firstPunchIn.getTime() !== afterRecord.firstPunchIn.getTime()) {
+    if (!isSameISTMinute(beforeRecord.firstPunchIn, afterRecord.firstPunchIn)) {
       diffs.push({
         category: 'ATTENDANCE',
         fieldChanged: 'First Punch-In',
@@ -411,9 +484,7 @@ function buildAttendanceAndBreakDiffs(params: {
         newValue: `${formatISTTime(afterRecord.firstPunchIn)} IST`,
       });
     }
-    const prevOutMs = beforeRecord.lastPunchOut?.getTime() ?? null;
-    const nextOutMs = afterRecord.lastPunchOut?.getTime() ?? null;
-    if (prevOutMs !== nextOutMs) {
+    if (!isSameISTMinute(beforeRecord.lastPunchOut, afterRecord.lastPunchOut)) {
       diffs.push({
         category: 'ATTENDANCE',
         fieldChanged: 'Last Punch-Out',
@@ -429,7 +500,11 @@ function buildAttendanceAndBreakDiffs(params: {
         newValue: afterRecord.status,
       });
     }
-    if (beforeRecord.totalBreakMinutes !== afterRecord.totalBreakMinutes) {
+    // Only log Total Break Minutes when no itemized break intervals changed (e.g. manual override)
+    if (
+      breakDiffs.length === 0 &&
+      beforeRecord.totalBreakMinutes !== afterRecord.totalBreakMinutes
+    ) {
       diffs.push({
         category: 'BREAK',
         fieldChanged: 'Total Break Minutes',
@@ -439,40 +514,7 @@ function buildAttendanceAndBreakDiffs(params: {
     }
   }
 
-  // Compare beforeBreaks vs afterBreaks by position/id cleanly
-  const maxLen = Math.max(beforeBreaks.length, afterBreaks.length);
-  for (let i = 0; i < maxLen; i++) {
-    const prevBrk = beforeBreaks[i];
-    const nextBrk = afterBreaks[i];
-    if (!prevBrk && nextBrk) {
-      diffs.push({
-        category: 'BREAK',
-        fieldChanged: 'Break Added',
-        oldValue: 'None',
-        newValue: formatBreakRangeForAudit(nextBrk),
-      });
-    } else if (prevBrk && !nextBrk) {
-      diffs.push({
-        category: 'BREAK',
-        fieldChanged: 'Break Removed',
-        oldValue: formatBreakRangeForAudit(prevBrk),
-        newValue: 'Removed',
-      });
-    } else if (prevBrk && nextBrk) {
-      const changed =
-        prevBrk.breakStart.getTime() !== nextBrk.breakStart.getTime() ||
-        (prevBrk.breakEnd?.getTime() ?? null) !== (nextBrk.breakEnd?.getTime() ?? null);
-      if (changed) {
-        diffs.push({
-          category: 'BREAK',
-          fieldChanged: `Break #${i + 1}`,
-          oldValue: formatBreakRangeForAudit(prevBrk),
-          newValue: formatBreakRangeForAudit(nextBrk),
-        });
-      }
-    }
-  }
-
+  diffs.push(...breakDiffs);
   return diffs;
 }
 
@@ -605,6 +647,7 @@ export async function applyRegularizationTx(
 
   const auditLogs = await writeFieldAuditLogsTx(tx, {
     attendanceRecordId: record.id,
+    workDate: record.workDate,
     employeeId: params.userId,
     adminId: params.adminId,
     changedByRole: params.changedByRole,
@@ -655,7 +698,14 @@ export async function findAuditLogsLedger(filters?: {
       ...(filters?.employeeId ? { employeeId: filters.employeeId } : {}),
       ...(filters?.adminId ? { adminId: filters.adminId } : {}),
       ...(filters?.category ? { category: filters.category } : {}),
-      ...(filters?.workDate ? { attendanceRecord: { workDate: filters.workDate } } : {}),
+      ...(filters?.workDate
+        ? {
+            OR: [
+              { workDate: filters.workDate },
+              { attendanceRecord: { workDate: filters.workDate } },
+            ],
+          }
+        : {}),
     },
     include: {
       admin: {

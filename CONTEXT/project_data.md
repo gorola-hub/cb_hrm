@@ -141,15 +141,15 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
 - An Administrator can manually edit an attendance record (punch times, status, and individual `BreakRecord` intervals) directly from `/admin/attendance`, from the Admin Employee Calendar `DayDetailModal`, or by approving an employee request on `/admin/regularizations`.
 - Every administrative change requires a non-empty `reason` string and is gated on backend `requireAdminUser()`.
 - When individual break intervals (`breaks`) are submitted, `hrm_break_records` are synced atomically inside `prisma.$transaction`, recalculating `totalBreakMinutes`, `netWorkMinutes`, and status (preserving `IN_PROGRESS` when `lastPunchOut` stays `null`).
-- Immutable append-only `AttendanceAuditLog` (`hrm_attendance_audit_logs`) rows are written **one row per changed field** inside the same transaction, recording:
-  - `adminId` + `changedByRole` (who made the change — Admin today, HR later)
-  - `employeeId` + `attendanceRecordId`
-  - `category` (`ATTENDANCE` | `BREAK`) & `source` (`DIRECT_EDIT` | `REQUEST_APPROVAL`)
-  - `fieldChanged`, `oldValue`, `newValue` (original value vs. updated value)
+- Immutable append-only `AttendanceAuditLog` (`hrm_attendance_audit_logs`) rows are written **one row per actually changed field** inside the same transaction (using minute-precision timestamp matching and omitting derived `Total Break Minutes` when break intervals changed), recording:
+  - `adminId` + `changedByRole` (who made the change — exact actor `users.id` + role snapshot, Admin today, HR later)
+  - `employeeId`, optional `attendanceRecordId` (nullable for absent-day rejections), and `workDate`
+  - `category` (`ATTENDANCE` | `BREAK`) & `source` (`DIRECT_EDIT` | `REQUEST_APPROVAL` | `REQUEST_REJECTION`)
+  - `fieldChanged`, `oldValue`, `newValue` (original value vs. updated value or `REJECTED`)
   - `previousValues` / `newValues` JSON snapshots
   - `reason` and `createdAt` timestamp
 - Exposed as a strictly **read-only Audit History** tab on `/admin/regularizations` (`GET /api/admin/audit-logs`, zero edit/delete endpoints).
-- The attendance record is flagged with `isRegularized = true`.
+- The attendance record is flagged with `isRegularized = true` (on approvals/direct edits).
 
 #### Rule BR-REG-002: Separate Employee Attendance & Break Regularization Requests
 - **Attendance Regularization (`hrm_regularization_requests`):** Non-admin employees (`BROKER`, `ACCOUNTANT`) click any past/current `ANOMALY_STALE`, `A`, `HD`, or `P` day in `DayDetailModal` to propose `requestedPunchIn`, `requestedPunchOut`, and a mandatory `reason`.
@@ -158,7 +158,7 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
 - Employees can cancel their own `PENDING` attendance or break requests.
 - Administrators review requests in one `/admin/regularizations` page with 2 tabs (**Regularization Requests** showing **Attendance Regularizations** and **Break Regularizations** side-by-side in separate columns | **Audit History**), combined `Navbar` badge, and combined top-2 preview card on `AdminDashboard`:
   - **Approve:** Runs inside `prisma.$transaction`, updates `hrm_attendance_records` and/or `hrm_break_records`, recalculates totals/status, sets `isRegularized = true`, records field-level `AttendanceAuditLog` entries with actor info, and marks the request `APPROVED`.
-  - **Reject:** Requires non-empty `adminNotes` and marks the request `REJECTED` without altering attendance or break records.
+  - **Reject:** Requires non-empty `adminNotes`, marks the request `REJECTED` without altering attendance or break records, and writes an immutable `REQUEST_REJECTION` entry to `hrm_attendance_audit_logs` with the mandatory reason.
 
 ---
 

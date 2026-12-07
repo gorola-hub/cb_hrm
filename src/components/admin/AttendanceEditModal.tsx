@@ -65,6 +65,16 @@ interface EditableBreakRow {
   id?: string;
   breakStartLocal: string;
   breakEndLocal: string;
+  initialBreakStartLocal?: string;
+  initialBreakEndLocal?: string;
+  originalBreakStart?: string;
+  originalBreakEnd?: string | null;
+}
+
+function toExactISOString(value?: string | Date | null): string | null {
+  if (!value) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 export function AttendanceEditModal({
@@ -73,42 +83,65 @@ export function AttendanceEditModal({
   onClose,
   onRegularized,
 }: AttendanceEditModalProps) {
-  const [firstPunchInLocal, setFirstPunchInLocal] = useState(() =>
-    toISTDateTimeLocal(entry?.attendance?.firstPunchIn, workDate, '19:00')
+  const initialFirstPunchInLocal = toISTDateTimeLocal(
+    entry?.attendance?.firstPunchIn,
+    workDate,
+    '19:00'
   );
-  const [lastPunchOutLocal, setLastPunchOutLocal] = useState(() =>
-    entry?.attendance?.lastPunchOut ? toISTDateTimeLocal(entry.attendance.lastPunchOut) : ''
-  );
+  const initialLastPunchOutLocal = entry?.attendance?.lastPunchOut
+    ? toISTDateTimeLocal(entry.attendance.lastPunchOut)
+    : '';
+
+  const [firstPunchInLocal, setFirstPunchInLocal] = useState(() => initialFirstPunchInLocal);
+  const [lastPunchOutLocal, setLastPunchOutLocal] = useState(() => initialLastPunchOutLocal);
   const [statusOverride, setStatusOverride] = useState<string>('AUTO');
   const [breakRows, setBreakRows] = useState<EditableBreakRow[]>(() =>
-    (entry?.breaks ?? []).map((b, idx) => ({
-      key: b.id || `brk-${idx}`,
-      id: b.id,
-      breakStartLocal: toISTDateTimeLocal(b.breakStart),
-      breakEndLocal: b.breakEnd ? toISTDateTimeLocal(b.breakEnd) : '',
-    }))
+    (entry?.breaks ?? []).map((b, idx) => {
+      const startLocal = toISTDateTimeLocal(b.breakStart);
+      const endLocal = b.breakEnd ? toISTDateTimeLocal(b.breakEnd) : '';
+      return {
+        key: b.id || `brk-${idx}`,
+        id: b.id,
+        breakStartLocal: startLocal,
+        breakEndLocal: endLocal,
+        initialBreakStartLocal: startLocal,
+        initialBreakEndLocal: endLocal,
+        originalBreakStart: toExactISOString(b.breakStart) ?? undefined,
+        originalBreakEnd: toExactISOString(b.breakEnd),
+      };
+    })
   );
   const [breaksModified, setBreaksModified] = useState(false);
-  const [breakMinutesInput, setBreakMinutesInput] = useState<string>(() =>
-    String(entry?.attendance?.totalBreakMinutes ?? 0)
-  );
+  const initialBreakMinutesInput = String(entry?.attendance?.totalBreakMinutes ?? 0);
+  const [breakMinutesInput, setBreakMinutesInput] = useState<string>(() => initialBreakMinutesInput);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const computedBreakMinutes = useMemo(() => {
     if (breakRows.length === 0) return Number(breakMinutesInput) || 0;
+    if (!breaksModified && entry?.attendance) {
+      return entry.attendance.totalBreakMinutes;
+    }
     let total = 0;
     for (const row of breakRows) {
-      const s = fromISTDateTimeLocal(row.breakStartLocal);
-      const e = fromISTDateTimeLocal(row.breakEndLocal);
+      const s =
+        row.originalBreakStart && row.breakStartLocal === row.initialBreakStartLocal
+          ? row.originalBreakStart
+          : fromISTDateTimeLocal(row.breakStartLocal);
+      const e =
+        row.breakEndLocal === ''
+          ? null
+          : row.originalBreakEnd && row.breakEndLocal === row.initialBreakEndLocal
+            ? row.originalBreakEnd
+            : fromISTDateTimeLocal(row.breakEndLocal);
       if (s && e) {
         const diff = Math.round((new Date(e).getTime() - new Date(s).getTime()) / 60000);
         if (diff > 0) total += diff;
       }
     }
     return total;
-  }, [breakRows, breakMinutesInput]);
+  }, [breakRows, breakMinutesInput, breaksModified, entry?.attendance]);
 
   if (!entry) return null;
 
@@ -119,21 +152,44 @@ export function AttendanceEditModal({
     setSaving(true);
 
     try {
+      const resolvedFirstPunchIn =
+        entry.attendance?.firstPunchIn && firstPunchInLocal === initialFirstPunchInLocal
+          ? toExactISOString(entry.attendance.firstPunchIn)
+          : fromISTDateTimeLocal(firstPunchInLocal);
+
+      const resolvedLastPunchOut =
+        lastPunchOutLocal === ''
+          ? null
+          : entry.attendance?.lastPunchOut && lastPunchOutLocal === initialLastPunchOutLocal
+            ? toExactISOString(entry.attendance.lastPunchOut)
+            : fromISTDateTimeLocal(lastPunchOutLocal);
+
       const payload: Record<string, unknown> = {
         attendanceRecordId: entry.attendance?.id,
         userId: entry.user.id,
         workDate,
-        firstPunchIn: fromISTDateTimeLocal(firstPunchInLocal),
-        lastPunchOut: lastPunchOutLocal ? fromISTDateTimeLocal(lastPunchOutLocal) : null,
-        totalBreakMinutesOverride: breakRows.length > 0 ? computedBreakMinutes : Number(breakMinutesInput) || 0,
+        firstPunchIn: resolvedFirstPunchIn,
+        lastPunchOut: resolvedLastPunchOut,
         reason,
       };
 
-      if (breaksModified || breakRows.length > 0) {
+      if (breakRows.length === 0 && (breaksModified || breakMinutesInput !== initialBreakMinutesInput)) {
+        payload.totalBreakMinutesOverride = Number(breakMinutesInput) || 0;
+      }
+
+      if (breaksModified) {
         payload.breaks = breakRows.map((row) => ({
           id: row.id,
-          breakStart: fromISTDateTimeLocal(row.breakStartLocal) || row.breakStartLocal,
-          breakEnd: fromISTDateTimeLocal(row.breakEndLocal) || null,
+          breakStart:
+            row.originalBreakStart && row.breakStartLocal === row.initialBreakStartLocal
+              ? row.originalBreakStart
+              : fromISTDateTimeLocal(row.breakStartLocal) || row.breakStartLocal,
+          breakEnd:
+            row.breakEndLocal === ''
+              ? null
+              : row.originalBreakEnd && row.breakEndLocal === row.initialBreakEndLocal
+                ? row.originalBreakEnd
+                : fromISTDateTimeLocal(row.breakEndLocal) || null,
         }));
       }
 
@@ -165,13 +221,13 @@ export function AttendanceEditModal({
   return (
     <div
       data-lenis-prevent
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150 overflow-y-auto"
     >
       <div
         role="dialog"
         aria-modal="true"
         data-lenis-prevent
-        className="bg-card border border-border rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl p-6 card-noise text-card-foreground space-y-5"
+        className="bg-card border border-border rounded-2xl w-full max-w-2xl my-auto shadow-2xl p-6 card-noise text-card-foreground space-y-5"
       >
         <div className="flex items-center justify-between border-b border-border pb-4">
           <div className="flex items-center gap-3">
@@ -180,7 +236,7 @@ export function AttendanceEditModal({
             </div>
             <div>
               <h3 className="text-lg font-bold text-foreground font-serif">
-                Regularize Attendance — {entry.user.name}
+                Regularize Attendance &amp; Breaks — {entry.user.name}
               </h3>
               <p className="text-xs text-muted-foreground font-serif">
                 Work Date: <span className="font-mono text-foreground">{workDate}</span> (IST)
@@ -313,7 +369,7 @@ export function AttendanceEditModal({
                 No itemized breaks listed. Add break intervals above or set total break minutes manually.
               </p>
             ) : (
-              <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+              <div className="space-y-2">
                 {breakRows.map((row, idx) => (
                   <div key={row.key} className="grid grid-cols-[1fr_1fr_auto] gap-2 items-end">
                     <label className="text-[10px] font-semibold text-muted-foreground flex flex-col gap-1">

@@ -32,7 +32,7 @@ export function EmployeeCalendarModal({
   return (
     <div
       data-lenis-prevent
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={`Monthly calendar for ${employee.alias}`}
@@ -40,7 +40,7 @@ export function EmployeeCalendarModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-6xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden my-2">
+      <div className="w-full max-w-6xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden my-auto">
         <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-secondary/40">
           <div className="flex items-center gap-2.5">
             <CalendarDays className="w-5 h-5 text-amber-500 dark:text-[#ffd700]" />
@@ -66,7 +66,7 @@ export function EmployeeCalendarModal({
           </button>
         </div>
 
-        <div data-lenis-prevent className="p-3 sm:p-4 max-h-[86vh] overflow-y-auto">
+        <div className="p-3 sm:p-4">
           <AttendanceCalendar
             fetchUrl={`/api/admin/attendance/employee/${employee.userId}/monthly`}
             readOnly

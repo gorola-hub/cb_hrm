@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatISTTime, fromISTDateTimeLocal, toISTDateTimeLocal } from '@/lib/dateUtils';
+import { extractApiErrorMessage } from '@/lib/apiError';
 
 type RegularizationStatusFilter = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
 
@@ -94,7 +95,7 @@ export function AdminRegularizationTable({
         }
         setEditedTimes(initialEdits);
       } else {
-        setError(json.error || 'Failed to load regularization requests');
+        setError(extractApiErrorMessage(json.error, 'Failed to load regularization requests'));
       }
     } catch {
       setError('Network error while loading regularization requests');
@@ -136,7 +137,7 @@ export function AdminRegularizationTable({
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setError(json.error || 'Failed to approve regularization request');
+        setError(extractApiErrorMessage(json.error, 'Failed to approve regularization request'));
         return;
       }
       notifyNavbar();
@@ -166,7 +167,7 @@ export function AdminRegularizationTable({
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setRejectError(json.error || 'Failed to reject request');
+        setRejectError(extractApiErrorMessage(json.error, 'Failed to reject request'));
         return;
       }
       setRejectTarget(null);

@@ -334,15 +334,13 @@ export function DayDetailModal({
   return (
     <div
       data-lenis-prevent
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150 overflow-y-auto"
     >
       <div
         role="dialog"
         aria-modal="true"
         data-lenis-prevent
-        className={`bg-card border border-border rounded-2xl w-full ${
-          hasActionPanel ? 'max-w-5xl' : 'max-w-2xl'
-        } max-h-[92vh] overflow-y-auto shadow-2xl space-y-5 p-6 card-noise text-card-foreground`}
+        className="bg-card border border-border rounded-2xl w-full max-w-2xl my-auto shadow-2xl space-y-5 p-6 card-noise text-card-foreground"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border pb-4">
@@ -369,31 +367,24 @@ export function DayDetailModal({
           </button>
         </div>
 
-        {/* Header close wrapper + Split Content */}
-        <div
-          className={
-            hasActionPanel
-              ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
-              : 'space-y-4'
-          }
-        >
-          <div className={hasActionPanel ? 'lg:col-span-7 space-y-4' : 'space-y-4'}>
+        {/* Vertical Content */}
+        <div className="space-y-4">
         {/* Shift & Status Overview */}
         <div className="grid grid-cols-2 gap-3">
-          <div className="bg-secondary border border-border rounded-xl p-3">
+          <div className="bg-secondary border border-border rounded-xl p-4 min-h-[88px] flex flex-col justify-center">
             <div className="text-[11px] font-semibold text-muted-foreground uppercase font-serif">
               Shift Schedule
             </div>
-            <div className="text-sm font-bold text-foreground mt-1 font-serif">
+            <div className="text-sm font-bold text-foreground mt-1.5 font-serif">
               {day.shift ? day.shift.displayName : 'Standard Schedule'}
             </div>
           </div>
 
-          <div className="bg-secondary border border-border rounded-xl p-3">
+          <div className="bg-secondary border border-border rounded-xl p-4 min-h-[88px] flex flex-col justify-center">
             <div className="text-[11px] font-semibold text-muted-foreground uppercase font-serif">
               Recorded Status
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <span
                 className={`inline-block px-2.5 py-0.5 rounded text-xs font-bold border ${statusBadge.color}`}
               >
@@ -410,11 +401,11 @@ export function DayDetailModal({
 
         {/* Timestamps */}
         <div className="grid grid-cols-2 gap-3">
-          <div className="bg-secondary border border-border rounded-xl p-3">
+          <div className="bg-secondary border border-border rounded-xl p-4 min-h-[88px] flex flex-col justify-center">
             <div className="text-[11px] font-semibold text-muted-foreground uppercase font-serif">
               First Punch-In (IST)
             </div>
-            <div className="text-base font-bold font-mono text-foreground mt-1">
+            <div className="text-base font-bold font-mono text-foreground mt-1.5">
               {formatISTTime(day.firstPunchIn)}
             </div>
             {day.isLate && (
@@ -424,11 +415,11 @@ export function DayDetailModal({
             )}
           </div>
 
-          <div className="bg-secondary border border-border rounded-xl p-3">
+          <div className="bg-secondary border border-border rounded-xl p-4 min-h-[88px] flex flex-col justify-center">
             <div className="text-[11px] font-semibold text-muted-foreground uppercase font-serif">
               Last Punch-Out (IST)
             </div>
-            <div className="text-base font-bold font-mono text-foreground mt-1">
+            <div className="text-base font-bold font-mono text-foreground mt-1.5">
               {formatISTTime(day.lastPunchOut)}
             </div>
           </div>
@@ -436,29 +427,29 @@ export function DayDetailModal({
 
         {/* Duration Metrics */}
         <div className="grid grid-cols-3 gap-3">
-          <div className="bg-secondary border border-border rounded-xl p-3 text-center">
+          <div className="bg-secondary border border-border rounded-xl p-4 min-h-[88px] flex flex-col justify-center text-center">
             <div className="text-[11px] font-semibold text-muted-foreground uppercase font-serif">
               Gross Duration
             </div>
-            <div className="text-base font-bold font-mono text-foreground mt-1 tabular-nums">
+            <div className="text-base font-bold font-mono text-foreground mt-1.5 tabular-nums">
               {formatSecondsAsDuration(grossSeconds)}
             </div>
           </div>
 
-          <div className="bg-secondary border border-border rounded-xl p-3 text-center">
+          <div className="bg-secondary border border-border rounded-xl p-4 min-h-[88px] flex flex-col justify-center text-center">
             <div className="text-[11px] font-semibold text-muted-foreground uppercase font-serif">
               Total Breaks
             </div>
-            <div className="text-base font-bold font-mono text-foreground mt-1 tabular-nums">
+            <div className="text-base font-bold font-mono text-foreground mt-1.5 tabular-nums">
               {formatSecondsAsDuration(breakSeconds)}
             </div>
           </div>
 
-          <div className="bg-secondary border border-border rounded-xl p-3 text-center">
+          <div className="bg-secondary border border-border rounded-xl p-4 min-h-[88px] flex flex-col justify-center text-center">
             <div className="text-[11px] font-semibold text-muted-foreground uppercase font-serif">
               Net Working
             </div>
-            <div className="text-base font-bold font-mono text-emerald-500 dark:text-emerald-400 mt-1 tabular-nums">
+            <div className="text-base font-bold font-mono text-emerald-500 dark:text-emerald-400 mt-1.5 tabular-nums">
               {formatSecondsAsDuration(netSeconds)}
             </div>
           </div>
@@ -495,7 +486,7 @@ export function DayDetailModal({
           </div>
 
           {day.breaks && day.breaks.length > 0 ? (
-            <div data-lenis-prevent className="space-y-2 max-h-36 overflow-y-auto pr-1">
+            <div className="space-y-2">
               {day.breaks.map((brk, index) => {
                 const brkSec = computeSpanSeconds(
                   brk.breakStart,
@@ -525,10 +516,8 @@ export function DayDetailModal({
             </div>
           )}
         </div>
-          </div>
-
           {hasActionPanel && (
-            <div className="lg:col-span-5 space-y-4 lg:border-l lg:border-border lg:pl-5 border-t lg:border-t-0 border-border pt-4 lg:pt-0">
+            <div className="space-y-4 border-t border-border pt-4">
         {/* Employee Regularization Request Section */}
         {canRequestRegularization && (
           <div className="space-y-3">
@@ -868,7 +857,7 @@ export function DayDetailModal({
               className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-zinc-900 text-[#ffd700] border border-amber-400/60 hover:bg-zinc-800 cursor-pointer font-serif"
             >
               <FileEdit className="w-3.5 h-3.5" />
-              <span>Regularize Attendance</span>
+              <span>Regularize Attendance &amp; Breaks</span>
             </button>
           </div>
         )}
