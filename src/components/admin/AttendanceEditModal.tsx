@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { X, Loader2, AlertCircle, FileEdit } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { X, Loader2, AlertCircle, FileEdit, Plus, Trash2 } from 'lucide-react';
 import { fromISTDateTimeLocal, toISTDateTimeLocal } from '@/lib/dateUtils';
 
 export interface RosterBreakItem {
@@ -60,6 +60,13 @@ interface AttendanceEditModalProps {
   onRegularized: () => void;
 }
 
+interface EditableBreakRow {
+  key: string;
+  id?: string;
+  breakStartLocal: string;
+  breakEndLocal: string;
+}
+
 export function AttendanceEditModal({
   entry,
   workDate,
@@ -73,12 +80,35 @@ export function AttendanceEditModal({
     entry?.attendance?.lastPunchOut ? toISTDateTimeLocal(entry.attendance.lastPunchOut) : ''
   );
   const [statusOverride, setStatusOverride] = useState<string>('AUTO');
+  const [breakRows, setBreakRows] = useState<EditableBreakRow[]>(() =>
+    (entry?.breaks ?? []).map((b, idx) => ({
+      key: b.id || `brk-${idx}`,
+      id: b.id,
+      breakStartLocal: toISTDateTimeLocal(b.breakStart),
+      breakEndLocal: b.breakEnd ? toISTDateTimeLocal(b.breakEnd) : '',
+    }))
+  );
+  const [breaksModified, setBreaksModified] = useState(false);
   const [breakMinutesInput, setBreakMinutesInput] = useState<string>(() =>
     String(entry?.attendance?.totalBreakMinutes ?? 0)
   );
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const computedBreakMinutes = useMemo(() => {
+    if (breakRows.length === 0) return Number(breakMinutesInput) || 0;
+    let total = 0;
+    for (const row of breakRows) {
+      const s = fromISTDateTimeLocal(row.breakStartLocal);
+      const e = fromISTDateTimeLocal(row.breakEndLocal);
+      if (s && e) {
+        const diff = Math.round((new Date(e).getTime() - new Date(s).getTime()) / 60000);
+        if (diff > 0) total += diff;
+      }
+    }
+    return total;
+  }, [breakRows, breakMinutesInput]);
 
   if (!entry) return null;
 
@@ -95,9 +125,17 @@ export function AttendanceEditModal({
         workDate,
         firstPunchIn: fromISTDateTimeLocal(firstPunchInLocal),
         lastPunchOut: lastPunchOutLocal ? fromISTDateTimeLocal(lastPunchOutLocal) : null,
-        totalBreakMinutesOverride: Number(breakMinutesInput) || 0,
+        totalBreakMinutesOverride: breakRows.length > 0 ? computedBreakMinutes : Number(breakMinutesInput) || 0,
         reason,
       };
+
+      if (breaksModified || breakRows.length > 0) {
+        payload.breaks = breakRows.map((row) => ({
+          id: row.id,
+          breakStart: fromISTDateTimeLocal(row.breakStartLocal) || row.breakStartLocal,
+          breakEnd: fromISTDateTimeLocal(row.breakEndLocal) || null,
+        }));
+      }
 
       if (statusOverride !== 'AUTO') {
         payload.status = statusOverride;
@@ -125,8 +163,16 @@ export function AttendanceEditModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-card border border-border rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden p-6 card-noise text-card-foreground space-y-5">
+    <div
+      data-lenis-prevent
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        data-lenis-prevent
+        className="bg-card border border-border rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl p-6 card-noise text-card-foreground space-y-5"
+      >
         <div className="flex items-center justify-between border-b border-border pb-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-600/30 dark:bg-amber-400/15 dark:border-amber-400/30 flex items-center justify-center text-amber-700 dark:text-[#ffd700]">
@@ -206,9 +252,10 @@ export function AttendanceEditModal({
                 id="reg-break-mins"
                 type="number"
                 min="0"
-                value={breakMinutesInput}
+                disabled={breakRows.length > 0}
+                value={breakRows.length > 0 ? String(computedBreakMinutes) : breakMinutesInput}
                 onChange={(e) => setBreakMinutesInput(e.target.value)}
-                className="w-full rounded-xl bg-secondary border border-border px-3 py-2 text-sm font-mono text-foreground"
+                className="w-full rounded-xl bg-secondary border border-border px-3 py-2 text-sm font-mono text-foreground disabled:opacity-70"
               />
             </div>
 
@@ -233,6 +280,89 @@ export function AttendanceEditModal({
                 <option value="WO">WO — Week Off</option>
               </select>
             </div>
+          </div>
+
+          {/* Granular Break Intervals Editor */}
+          <div className="space-y-2 rounded-xl border border-border bg-secondary/40 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wide text-foreground font-serif">
+                Break Intervals ({breakRows.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setBreaksModified(true);
+                  setBreakRows((prev) => [
+                    ...prev,
+                    {
+                      key: `new-${Date.now()}-${prev.length}`,
+                      breakStartLocal: `${workDate}T21:00`,
+                      breakEndLocal: `${workDate}T21:15`,
+                    },
+                  ]);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 text-[#ffd700] border border-amber-400/50 text-[11px] font-bold hover:bg-zinc-800 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>+ Add Break</span>
+              </button>
+            </div>
+
+            {breakRows.length === 0 ? (
+              <p className="text-[11px] text-muted-foreground">
+                No itemized breaks listed. Add break intervals above or set total break minutes manually.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                {breakRows.map((row, idx) => (
+                  <div key={row.key} className="grid grid-cols-[1fr_1fr_auto] gap-2 items-end">
+                    <label className="text-[10px] font-semibold text-muted-foreground flex flex-col gap-1">
+                      <span>Break #{idx + 1} Start (IST)</span>
+                      <input
+                        type="datetime-local"
+                        aria-label={`Break #${idx + 1} Start`}
+                        value={row.breakStartLocal}
+                        onChange={(e) => {
+                          setBreaksModified(true);
+                          const val = e.target.value;
+                          setBreakRows((prev) =>
+                            prev.map((r) => (r.key === row.key ? { ...r, breakStartLocal: val } : r))
+                          );
+                        }}
+                        className="rounded-lg bg-card border border-border px-2 py-1 text-[11px] font-mono text-foreground"
+                      />
+                    </label>
+                    <label className="text-[10px] font-semibold text-muted-foreground flex flex-col gap-1">
+                      <span>Break #{idx + 1} End (IST)</span>
+                      <input
+                        type="datetime-local"
+                        aria-label={`Break #${idx + 1} End`}
+                        value={row.breakEndLocal}
+                        onChange={(e) => {
+                          setBreaksModified(true);
+                          const val = e.target.value;
+                          setBreakRows((prev) =>
+                            prev.map((r) => (r.key === row.key ? { ...r, breakEndLocal: val } : r))
+                          );
+                        }}
+                        className="rounded-lg bg-card border border-border px-2 py-1 text-[11px] font-mono text-foreground"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      aria-label={`Remove break #${idx + 1}`}
+                      onClick={() => {
+                        setBreaksModified(true);
+                        setBreakRows((prev) => prev.filter((r) => r.key !== row.key));
+                      }}
+                      className="p-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>

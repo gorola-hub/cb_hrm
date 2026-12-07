@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authenticateUser } from '@/service/auth.service';
+import { getClientIp } from '@/lib/ipUtils';
 
 const LoginSchema = z.object({
   email: z.string().email(),
@@ -24,9 +25,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = await authenticateUser(parsed.data);
+    const clientIp = getClientIp(req.headers);
+    const result = await authenticateUser({
+      ...parsed.data,
+      clientIp,
+    });
     if (!result.success) {
-      const status = result.error.code === 'AUTH_ACCOUNT_INACTIVE' ? 403 : 401;
+      const status =
+        result.error.code === 'AUTH_ACCOUNT_INACTIVE' ||
+        result.error.code === 'AUTH_UNAUTHORIZED_IP'
+          ? 403
+          : 401;
       return NextResponse.json(result, { status });
     }
 

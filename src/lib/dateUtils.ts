@@ -187,6 +187,98 @@ export function computeSpanSeconds(
   return Math.max(0, Math.round(fallbackMinutes * 60));
 }
 
+export interface NormalizedBreakInterval {
+  id?: string;
+  breakStart: Date;
+  breakEnd: Date;
+  durationMinutes: number;
+}
+
+export type BreakIntervalValidationResult =
+  | { success: true; intervals: NormalizedBreakInterval[]; totalBreakMinutes: number }
+  | { success: false; error: { code: string; message: string; status: number } };
+
+/**
+ * Validates closed break intervals against shift bounds and non-overlap rules (Rule BR-REG-002).
+ */
+export function validateBreakIntervals(params: {
+  breaks: Array<{
+    id?: string;
+    breakStart?: string | Date | null;
+    breakEnd?: string | Date | null;
+  }>;
+  windowStart: Date;
+  windowEnd: Date;
+}): BreakIntervalValidationResult {
+  const normalized: NormalizedBreakInterval[] = [];
+
+  for (const raw of params.breaks) {
+    const start = raw.breakStart instanceof Date ? raw.breakStart : raw.breakStart ? new Date(raw.breakStart) : null;
+    const end = raw.breakEnd instanceof Date ? raw.breakEnd : raw.breakEnd ? new Date(raw.breakEnd) : null;
+
+    if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return {
+        success: false,
+        error: {
+          code: 'REG_INVALID_BREAK_RANGE',
+          message: 'Every break interval must have valid start and end timestamps.',
+          status: 400,
+        },
+      };
+    }
+
+    if (end.getTime() <= start.getTime()) {
+      return {
+        success: false,
+        error: {
+          code: 'REG_INVALID_BREAK_RANGE',
+          message: 'Break end time must be later than break start time.',
+          status: 400,
+        },
+      };
+    }
+
+    if (
+      start.getTime() < params.windowStart.getTime() ||
+      end.getTime() > params.windowEnd.getTime()
+    ) {
+      return {
+        success: false,
+        error: {
+          code: 'REG_BREAK_OUT_OF_BOUNDS',
+          message: 'Break intervals must fall within the active shift punch window.',
+          status: 400,
+        },
+      };
+    }
+
+    const durationMinutes = Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000));
+    normalized.push({
+      id: raw.id,
+      breakStart: start,
+      breakEnd: end,
+      durationMinutes,
+    });
+  }
+
+  const sorted = [...normalized].sort((a, b) => a.breakStart.getTime() - b.breakStart.getTime());
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].breakStart.getTime() < sorted[i - 1].breakEnd.getTime()) {
+      return {
+        success: false,
+        error: {
+          code: 'REG_OVERLAPPING_BREAKS',
+          message: 'Break intervals cannot overlap each other.',
+          status: 400,
+        },
+      };
+    }
+  }
+
+  const totalBreakMinutes = sorted.reduce((sum, b) => sum + b.durationMinutes, 0);
+  return { success: true, intervals: sorted, totalBreakMinutes };
+}
+
 export interface ShiftTimelinessEvaluation {
   allowed: boolean;
   reason?: 'TOO_EARLY';

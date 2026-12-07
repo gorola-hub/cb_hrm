@@ -26,14 +26,17 @@ model User {
   designation   Designation? @relation(fields: [designationId], references: [id])
 
   // HRM Native Relations
-  employeeShifts          EmployeeShift[]
-  attendanceRecords       AttendanceRecord[]
-  leaveBalances           LeaveBalance[]
-  leaveRequests           LeaveRequest[]          @relation("EmployeeLeaves")
-  reviewedLeaves          LeaveRequest[]          @relation("ReviewedLeaves")
-  attendanceAuditLogs     AttendanceAuditLog[]    @relation("AdminAuditLogs")
-  regularizationRequests  RegularizationRequest[] @relation("EmployeeRegularizations")
-  reviewedRegularizations RegularizationRequest[] @relation("ReviewedRegularizations")
+  employeeShifts             EmployeeShift[]
+  attendanceRecords          AttendanceRecord[]
+  leaveBalances              LeaveBalance[]
+  leaveRequests              LeaveRequest[]               @relation("EmployeeLeaves")
+  reviewedLeaves             LeaveRequest[]               @relation("ReviewedLeaves")
+  attendanceAuditLogs        AttendanceAuditLog[]         @relation("AdminAuditLogs")
+  employeeAuditTargets       AttendanceAuditLog[]         @relation("EmployeeAuditTargets")
+  regularizationRequests     RegularizationRequest[]      @relation("EmployeeRegularizations")
+  reviewedRegularizations    RegularizationRequest[]      @relation("ReviewedRegularizations")
+  breakRegularizationRequests BreakRegularizationRequest[] @relation("EmployeeBreakRegularizations")
+  reviewedBreakRegularizations BreakRegularizationRequest[] @relation("ReviewedBreakRegularizations")
 
   @@map("users")
 }
@@ -80,6 +83,16 @@ model RolePermission {
   @@map("role_permissions")
 }
 
+model AllowedIp {
+  id              String  @id
+  ipAddress       String
+  label           String
+  isActive        Boolean @default(true)
+  createdByUserId String
+
+  @@map("allowed_ips")
+}
+
 // =============================================================
 // HRM NATIVE MODELS (Managed by HRM migrations)
 // =============================================================
@@ -106,6 +119,12 @@ enum RegularizationStatus {
   APPROVED
   REJECTED
   CANCELLED
+}
+
+enum BreakRegularizationAction {
+  ADD
+  EDIT
+  DELETE
 }
 
 model Shift {
@@ -161,11 +180,12 @@ model AttendanceRecord {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user                   User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  shift                  Shift?                  @relation(fields: [shiftId], references: [id])
-  breaks                 BreakRecord[]
-  auditLogs              AttendanceAuditLog[]
-  regularizationRequests RegularizationRequest[]
+  user                        User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shift                       Shift?                       @relation(fields: [shiftId], references: [id])
+  breaks                      BreakRecord[]
+  auditLogs                   AttendanceAuditLog[]
+  regularizationRequests      RegularizationRequest[]
+  breakRegularizationRequests BreakRegularizationRequest[]
 
   @@unique([userId, workDate])
   @@index([workDate, status])
@@ -180,7 +200,8 @@ model BreakRecord {
   breakEnd           DateTime?
   durationMinutes    Int       @default(0)
 
-  attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  attendanceRecord            AttendanceRecord             @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  breakRegularizationRequests BreakRegularizationRequest[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -271,16 +292,26 @@ model Holiday {
 model AttendanceAuditLog {
   id                 String   @id @default(cuid())
   attendanceRecordId String
+  employeeId         String?
   adminId            String
+  changedByRole      String?
+  category           String   @default("ATTENDANCE")
+  source             String   @default("DIRECT_EDIT")
+  fieldChanged       String?
+  oldValue           String?  @db.Text
+  newValue           String?  @db.Text
   previousValues     Json
   newValues          Json
   reason             String
   createdAt          DateTime @default(now())
 
   attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  employee         User?            @relation("EmployeeAuditTargets", fields: [employeeId], references: [id])
   admin            User             @relation("AdminAuditLogs", fields: [adminId], references: [id])
 
   @@index([attendanceRecordId])
+  @@index([employeeId, createdAt])
+  @@index([category, createdAt])
   @@map("hrm_attendance_audit_logs")
 }
 
@@ -307,5 +338,34 @@ model RegularizationRequest {
   @@index([userId, workDate, status])
   @@index([status, createdAt])
   @@map("hrm_regularization_requests")
+}
+
+model BreakRegularizationRequest {
+  id                  String                    @id @default(cuid())
+  userId              String
+  attendanceRecordId  String
+  breakRecordId       String?
+  workDate            String
+  action              BreakRegularizationAction
+  requestedBreakStart DateTime?
+  requestedBreakEnd   DateTime?
+  reason              String
+  status              RegularizationStatus      @default(PENDING)
+  reviewedBy          String?
+  reviewedAt          DateTime?
+  adminNotes          String?
+
+  user             User             @relation("EmployeeBreakRegularizations", fields: [userId], references: [id], onDelete: Cascade)
+  attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  breakRecord      BreakRecord?     @relation(fields: [breakRecordId], references: [id], onDelete: SetNull)
+  reviewer         User?            @relation("ReviewedBreakRegularizations", fields: [reviewedBy], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, workDate, status])
+  @@index([status, createdAt])
+  @@index([attendanceRecordId])
+  @@map("hrm_break_regularization_requests")
 }
 

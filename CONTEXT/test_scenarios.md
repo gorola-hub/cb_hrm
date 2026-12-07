@@ -423,3 +423,69 @@ All API endpoints and form validations must return standardized JSON error envel
   2. Admin rejects with `adminNotes = "No shift log verified"` → `200 REJECTED`, `hrm_attendance_records` untouched.
   3. Admin approves another request while adjusting `requestedPunchOut` in the approval modal → `hrm_attendance_records` and `AttendanceAuditLog` record the Admin-verified final timestamps.
 
+---
+
+### 2.13 CRM-Synced IP Restriction Middleware & Backend/SSR Guards (`TS-IP`)
+
+#### `TS-IP-001`: CIDR/Exact IP Matching, Explicit Disable Priority & Loopback Defaults
+- **Given:** `allowed_ips` contains active `"103.163.224.78"` and `"192.168.1.0/24"`, and disabled `"203.0.113.50"` (`isActive = false`).
+- **When / Then:**
+  - `BROKER` from `"103.163.224.78"` or `"192.168.1.42"` (or `"::ffff:103.163.224.78"`) → permitted (`true`).
+  - `BROKER` from `"203.0.113.50"` or `"99.99.99.99"` → blocked (`false`).
+  - Explicitly disabling `"127.0.0.1"` (`isActive = false`) blocks `"127.0.0.1"` and `"::1"` even in local/test runs unless the user holds bypass permission.
+  - `ADMIN` or any role granted `'settings:ip-restrictions'` in `role_permissions` → permitted (`true`) from any IP.
+
+#### `TS-IP-002`: Login & Direct `/api/auth/login` IP Gate
+- **When:** A non-remote `BROKER` tries to sign in via NextAuth Credentials (`src/lib/auth.ts`) or `POST /api/auth/login` with `x-forwarded-for: 99.99.99.99`.
+- **Then:** Login is rejected with `AUTH_UNAUTHORIZED_IP` (`403` on `/api/auth/login`); the same broker from an active whitelisted IP succeeds (`200`).
+
+#### `TS-IP-003`: Active Session SSR Layout & Middleware Exemption (`/ip-blocked`)
+- **Given:** An already signed-in `BROKER` moves to unauthorized IP `"99.99.99.99"`.
+- **When / Then:**
+  - Server layouts (`(portal)/layout.tsx` and `(admin)/layout.tsx`) redirect to `/ip-blocked?ip=99.99.99.99`.
+  - `src/middleware.ts` allows `/ip-blocked`, `/api/auth/slo`, and `/api/health` without redirect loops while protecting app routes.
+
+#### `TS-IP-004`: Backend API Boundary IP Enforcement (`403 IP_RESTRICTED`)
+- **When:** Any authenticated API handler guarded by `requireAuthenticatedUser()`, `requireAttendanceParticipantUser()`, `requireLeaveApplicantUser()`, `requireAdminUser()`, or `GET /api/auth/sso/token` receives a request from an unauthorized IP (`99.99.99.99`) for a non-bypass user.
+- **Then:** Backend rejects with HTTP `403` (`error.code = "IP_RESTRICTED"`) — never relying on frontend redirects alone.
+
+---
+
+### 2.14 Admin Calendar Regularization & Break Regularization (`TS-ADM-CAL-REG`, `TS-BRK-REG`)
+
+#### `TS-ADM-CAL-REG-001`: Admin Direct Regularization from Employee Monthly Calendar Modal
+- **Given:** Admin opens `EmployeeCalendarModal` for a broker and clicks a day cell (`A`, `P`, `HD`, `ANOMALY_STALE`, `IN_PROGRESS`, or `LV`/`WO`) to open `DayDetailModal`.
+- **When / Then:**
+  - `DayDetailModal` hides the employee request button and shows Admin **`Regularize Attendance`** trigger.
+  - Clicking **`Regularize Attendance`** opens `<AttendanceEditModal />` pre-filled with that day's punches, breaks, and status (`POST /api/admin/attendance/regularize`), updates the DB inside a transaction, and refreshes the calendar immediately.
+  - Security gate: non-admin (`BROKER`/`ACCOUNTANT`) calling `POST /api/admin/attendance/regularize` continues to receive `403 AUTH_FORBIDDEN`.
+
+#### `TS-BRK-REG-001`: Employee Break Regularization Request (`ADD` / `EDIT` / `DELETE`) on Closed & `ANOMALY_STALE` Shifts
+- **Given:** Broker worked `19:00–04:00` (`P` or `ANOMALY_STALE`) with an unclosed or inaccurate break (`Break #1: 21:00 -> null`).
+- **When:** Broker opens `DayDetailModal`, selects **Request Break Regularization**, chooses `EDIT` (setting `21:00–21:25`) or `ADD` (`01:00–01:15`), enters reason, submits `POST /api/break-regularizations`, and Admin approves on Tab 2 (`Break Requests`) of `/admin/regularizations`.
+- **Then:** `hrm_break_records` syncs inside `prisma.$transaction`, `totalBreakMinutes` and `netWorkMinutes` recalculate cleanly, immutable field-level rows are written to `hrm_attendance_audit_logs` (`category = "BREAK"`, `adminId`, `changedByRole`, `fieldChanged`, `oldValue`, `newValue`), and `<ShiftTimelineBar />` + *Itemized Break Audit Trail* reflect the updated break.
+
+#### `TS-BRK-REG-002`: Separate Break Regularization During Active `IN_PROGRESS` Shift
+- **Given:** Broker is currently `IN_PROGRESS` (punched in `18:30 IST`, `lastPunchOut = null`) and wants to log or correct a break mid-shift.
+- **When:**
+  - Broker submits `POST /api/break-regularizations` (`action = ADD` or `EDIT` or `DELETE` with `requestedBreakStart = "20:00 IST"`, `requestedBreakEnd = "20:20 IST"`), and Admin approves.
+  - Conversely, submitting **Attendance Regularization** (`POST /api/regularizations`) on an `IN_PROGRESS` shift for missing punch-out continues to be rejected (`400 ATT_SHIFT_STILL_ACTIVE` / `REG_INVALID_STATE`) until punched out or `ANOMALY_STALE` — confirming Attendance & Break flows are strictly distinct.
+- **Then:** Approval keeps `status = IN_PROGRESS` and `lastPunchOut = null`, adds/edits/removes the target row in `hrm_break_records`, updates `totalBreakMinutes = 20`, sets `isRegularized = true`, and writes an immutable `BREAK` field-level row to `hrm_attendance_audit_logs`.
+
+#### `TS-BRK-REG-003`: Break Validation, Field-Level Audit Ledger & Backend Security Gates
+- **When / Then:**
+  - `requestedBreakEnd <= requestedBreakStart` (`ADD` / `EDIT`) → `400 REG_INVALID_BREAK_RANGE`.
+  - Break outside `[firstPunchIn, lastPunchOut]` (or `< firstPunchIn` / future on `IN_PROGRESS`) → `400 REG_BREAK_OUT_OF_BOUNDS`.
+  - Overlapping an existing break on the same shift → `400 REG_OVERLAPPING_BREAKS`.
+  - Duplicate `PENDING` break request for the same `(userId, breakRecordId)` or identical `ADD` → `409 REG_DUPLICATE_PENDING`.
+  - Non-admin attempting `POST /api/admin/break-regularizations/[id]/approve`, `POST /api/admin/attendance/regularize`, or `GET /api/admin/audit-logs` → `403 AUTH_FORBIDDEN`.
+  - `ADMIN` performing a direct edit or approving any Attendance or Break request writes **one immutable `hrm_attendance_audit_logs` row per changed field** recording `adminId` (actor), `changedByRole`, `employeeId`, `category`, `source`, `fieldChanged`, `oldValue`, `newValue`, `reason`, and `createdAt`; `GET /api/admin/audit-logs` exposes these strictly read-only with no update/delete endpoints.
+
+#### `TS-BRK-REG-004`: Admin Direct Break Editing in `AttendanceEditModal` & 2-Tab `/admin/regularizations`
+- **Given:** Admin opens `AttendanceEditModal` (from `/admin/attendance` OR Employee Calendar `DayDetailModal`), or opens `/admin/regularizations`.
+- **When:**
+  1. Admin adds/modifies/removes break intervals inside `AttendanceEditModal` and saves.
+  2. Admin views `/admin/regularizations` Tab 1 (**Regularization Requests**, displaying Attendance Regularizations and Break Regularizations side-by-side in separate columns) and switches to Tab 2 (**Audit History (Read-Only)**).
+- **Then:** Direct save atomically syncs `hrm_break_records` + writes field-level `hrm_attendance_audit_logs` rows; Tab 2 displays timestamp, employee, actor name + role, category badge (`ATTENDANCE`/`BREAK`), field changed, original value, new value, and reason with zero edit/delete actions.
+
+

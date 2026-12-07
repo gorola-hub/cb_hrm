@@ -5,7 +5,8 @@ import {
   DEFAULT_SHIFT_ELIGIBLE_ROLES,
   EXCLUDED_SHIFT_ASSIGNMENT_ROLES,
 } from '@/lib/constants';
-import { AttendanceStatus, Prisma } from '@prisma/client';
+import { formatISTTime } from '@/lib/dateUtils';
+import { AttendanceStatus, BreakRecord, Prisma } from '@prisma/client';
 
 const attendanceWithRelations = {
   shift: true,
@@ -241,18 +242,258 @@ export interface RegularizeAttendanceTxParams {
   lateMinutes: number;
   status: AttendanceStatus;
   adminId: string;
+  changedByRole?: string;
+  source?: 'DIRECT_EDIT' | 'REQUEST_APPROVAL';
   previousValues: Prisma.InputJsonValue;
   reason: string;
   closeOpenBreaksAt?: Date | null;
+  breaksReplacement?: Array<{
+    id?: string;
+    breakStart: Date;
+    breakEnd: Date;
+    durationMinutes: number;
+  }>;
+}
+
+export interface AuditFieldDiffEntry {
+  category: 'ATTENDANCE' | 'BREAK';
+  fieldChanged: string;
+  oldValue: string | null;
+  newValue: string | null;
+}
+
+export function formatBreakRangeForAudit(brk: {
+  breakStart: Date | string;
+  breakEnd: Date | string | null;
+  durationMinutes?: number;
+}): string {
+  const startLabel = formatISTTime(brk.breakStart);
+  const endLabel = brk.breakEnd ? formatISTTime(brk.breakEnd) : '--:--';
+  const mins =
+    brk.durationMinutes !== undefined
+      ? brk.durationMinutes
+      : brk.breakEnd
+        ? Math.max(
+            0,
+            Math.round(
+              (new Date(brk.breakEnd).getTime() - new Date(brk.breakStart).getTime()) / 60000
+            )
+          )
+        : 0;
+  return `${startLabel} -> ${endLabel} (${mins}m)`;
+}
+
+export async function writeFieldAuditLogsTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    attendanceRecordId: string;
+    employeeId: string;
+    adminId: string;
+    changedByRole?: string;
+    source: 'DIRECT_EDIT' | 'REQUEST_APPROVAL';
+    reason: string;
+    previousValues: Prisma.InputJsonValue;
+    newValues: Prisma.InputJsonValue;
+    diffs: AuditFieldDiffEntry[];
+  }
+) {
+  let actorRole = params.changedByRole;
+  if (!actorRole) {
+    const actor = await tx.user.findUnique({
+      where: { id: params.adminId },
+      select: { role: { select: { code: true } } },
+    });
+    actorRole = actor?.role?.code ?? 'ADMIN';
+  }
+
+  const effectiveDiffs: AuditFieldDiffEntry[] =
+    params.diffs.length > 0
+      ? params.diffs
+      : [
+          {
+            category: 'ATTENDANCE',
+            fieldChanged: 'Record Regularized',
+            oldValue: null,
+            newValue: 'Regularized',
+          },
+        ];
+
+  const createdLogs = [];
+  for (const diff of effectiveDiffs) {
+    const row = await tx.attendanceAuditLog.create({
+      data: {
+        attendanceRecordId: params.attendanceRecordId,
+        employeeId: params.employeeId,
+        adminId: params.adminId,
+        changedByRole: actorRole,
+        category: diff.category,
+        source: params.source,
+        fieldChanged: diff.fieldChanged,
+        oldValue: diff.oldValue,
+        newValue: diff.newValue,
+        previousValues: params.previousValues,
+        newValues: params.newValues,
+        reason: params.reason,
+      },
+      include: {
+        admin: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            alias: true,
+            role: { select: { code: true, name: true } },
+          },
+        },
+        employee: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            alias: true,
+            empId: true,
+          },
+        },
+      },
+    });
+    createdLogs.push(row);
+  }
+
+  return createdLogs;
+}
+
+function buildAttendanceAndBreakDiffs(params: {
+  beforeRecord: {
+    firstPunchIn: Date;
+    lastPunchOut: Date | null;
+    totalBreakMinutes: number;
+    status: AttendanceStatus;
+  } | null;
+  afterRecord: {
+    firstPunchIn: Date;
+    lastPunchOut: Date | null;
+    totalBreakMinutes: number;
+    status: AttendanceStatus;
+  };
+  beforeBreaks: BreakRecord[];
+  afterBreaks: BreakRecord[];
+}): AuditFieldDiffEntry[] {
+  const diffs: AuditFieldDiffEntry[] = [];
+  const { beforeRecord, afterRecord, beforeBreaks, afterBreaks } = params;
+
+  if (!beforeRecord) {
+    diffs.push({
+      category: 'ATTENDANCE',
+      fieldChanged: 'First Punch-In',
+      oldValue: 'None',
+      newValue: `${afterRecord.firstPunchIn.toISOString()} (${formatISTTime(afterRecord.firstPunchIn)} IST)`,
+    });
+    if (afterRecord.lastPunchOut) {
+      diffs.push({
+        category: 'ATTENDANCE',
+        fieldChanged: 'Last Punch-Out',
+        oldValue: 'None',
+        newValue: `${afterRecord.lastPunchOut.toISOString()} (${formatISTTime(afterRecord.lastPunchOut)} IST)`,
+      });
+    }
+    diffs.push({
+      category: 'ATTENDANCE',
+      fieldChanged: 'Status',
+      oldValue: 'OFFLINE',
+      newValue: afterRecord.status,
+    });
+  } else {
+    if (beforeRecord.firstPunchIn.getTime() !== afterRecord.firstPunchIn.getTime()) {
+      diffs.push({
+        category: 'ATTENDANCE',
+        fieldChanged: 'First Punch-In',
+        oldValue: `${formatISTTime(beforeRecord.firstPunchIn)} IST`,
+        newValue: `${formatISTTime(afterRecord.firstPunchIn)} IST`,
+      });
+    }
+    const prevOutMs = beforeRecord.lastPunchOut?.getTime() ?? null;
+    const nextOutMs = afterRecord.lastPunchOut?.getTime() ?? null;
+    if (prevOutMs !== nextOutMs) {
+      diffs.push({
+        category: 'ATTENDANCE',
+        fieldChanged: 'Last Punch-Out',
+        oldValue: beforeRecord.lastPunchOut ? `${formatISTTime(beforeRecord.lastPunchOut)} IST` : '--:--',
+        newValue: afterRecord.lastPunchOut ? `${formatISTTime(afterRecord.lastPunchOut)} IST` : '--:--',
+      });
+    }
+    if (beforeRecord.status !== afterRecord.status) {
+      diffs.push({
+        category: 'ATTENDANCE',
+        fieldChanged: 'Status',
+        oldValue: beforeRecord.status,
+        newValue: afterRecord.status,
+      });
+    }
+    if (beforeRecord.totalBreakMinutes !== afterRecord.totalBreakMinutes) {
+      diffs.push({
+        category: 'BREAK',
+        fieldChanged: 'Total Break Minutes',
+        oldValue: `${beforeRecord.totalBreakMinutes}m`,
+        newValue: `${afterRecord.totalBreakMinutes}m`,
+      });
+    }
+  }
+
+  // Compare beforeBreaks vs afterBreaks by position/id cleanly
+  const maxLen = Math.max(beforeBreaks.length, afterBreaks.length);
+  for (let i = 0; i < maxLen; i++) {
+    const prevBrk = beforeBreaks[i];
+    const nextBrk = afterBreaks[i];
+    if (!prevBrk && nextBrk) {
+      diffs.push({
+        category: 'BREAK',
+        fieldChanged: 'Break Added',
+        oldValue: 'None',
+        newValue: formatBreakRangeForAudit(nextBrk),
+      });
+    } else if (prevBrk && !nextBrk) {
+      diffs.push({
+        category: 'BREAK',
+        fieldChanged: 'Break Removed',
+        oldValue: formatBreakRangeForAudit(prevBrk),
+        newValue: 'Removed',
+      });
+    } else if (prevBrk && nextBrk) {
+      const changed =
+        prevBrk.breakStart.getTime() !== nextBrk.breakStart.getTime() ||
+        (prevBrk.breakEnd?.getTime() ?? null) !== (nextBrk.breakEnd?.getTime() ?? null);
+      if (changed) {
+        diffs.push({
+          category: 'BREAK',
+          fieldChanged: `Break #${i + 1}`,
+          oldValue: formatBreakRangeForAudit(prevBrk),
+          newValue: formatBreakRangeForAudit(nextBrk),
+        });
+      }
+    }
+  }
+
+  return diffs;
 }
 
 export async function applyRegularizationTx(
   tx: Prisma.TransactionClient,
   params: RegularizeAttendanceTxParams
 ) {
-  const finalBreakMinutes = params.totalBreakMinutes;
+  const beforeRecord = params.existingRecordId
+    ? await tx.attendanceRecord.findUnique({
+        where: { id: params.existingRecordId },
+        include: { breaks: { orderBy: { breakStart: 'asc' } } },
+      })
+    : null;
+  const beforeBreaks = beforeRecord?.breaks ?? [];
 
-  if (params.existingRecordId && params.closeOpenBreaksAt) {
+  let finalBreakMinutes = params.totalBreakMinutes;
+  if (params.breaksReplacement !== undefined) {
+    finalBreakMinutes = params.breaksReplacement.reduce((s, b) => s + b.durationMinutes, 0);
+  }
+
+  if (params.existingRecordId && params.breaksReplacement === undefined && params.closeOpenBreaksAt) {
     const openBreaks = await tx.breakRecord.findMany({
       where: {
         attendanceRecordId: params.existingRecordId,
@@ -280,7 +521,7 @@ export async function applyRegularizationTx(
       ? Math.max(0, params.grossMinutes - finalBreakMinutes)
       : 0;
 
-  const record = params.existingRecordId
+  let record = params.existingRecordId
     ? await tx.attendanceRecord.update({
         where: { id: params.existingRecordId },
         data: {
@@ -315,6 +556,26 @@ export async function applyRegularizationTx(
         include: attendanceWithRelations,
       });
 
+  if (params.breaksReplacement !== undefined) {
+    await tx.breakRecord.deleteMany({
+      where: { attendanceRecordId: record.id },
+    });
+    if (params.breaksReplacement.length > 0) {
+      await tx.breakRecord.createMany({
+        data: params.breaksReplacement.map((b) => ({
+          attendanceRecordId: record.id,
+          breakStart: b.breakStart,
+          breakEnd: b.breakEnd,
+          durationMinutes: b.durationMinutes,
+        })),
+      });
+    }
+    record = await tx.attendanceRecord.findUniqueOrThrow({
+      where: { id: record.id },
+      include: attendanceWithRelations,
+    });
+  }
+
   const newValues: Prisma.InputJsonValue = {
     id: record.id,
     workDate: record.workDate,
@@ -327,24 +588,34 @@ export async function applyRegularizationTx(
     lateMinutes: record.lateMinutes,
     status: record.status,
     isRegularized: record.isRegularized,
+    breaks: record.breaks.map((b) => ({
+      id: b.id,
+      breakStart: b.breakStart.toISOString(),
+      breakEnd: b.breakEnd ? b.breakEnd.toISOString() : null,
+      durationMinutes: b.durationMinutes,
+    })),
   };
 
-  const auditLog = await tx.attendanceAuditLog.create({
-    data: {
-      attendanceRecordId: record.id,
-      adminId: params.adminId,
-      previousValues: params.previousValues,
-      newValues,
-      reason: params.reason,
-    },
-    include: {
-      admin: {
-        select: { id: true, name: true, email: true },
-      },
-    },
+  const diffs = buildAttendanceAndBreakDiffs({
+    beforeRecord,
+    afterRecord: record,
+    beforeBreaks,
+    afterBreaks: record.breaks,
   });
 
-  return { record, auditLog };
+  const auditLogs = await writeFieldAuditLogsTx(tx, {
+    attendanceRecordId: record.id,
+    employeeId: params.userId,
+    adminId: params.adminId,
+    changedByRole: params.changedByRole,
+    source: params.source ?? 'DIRECT_EDIT',
+    reason: params.reason,
+    previousValues: params.previousValues,
+    newValues,
+    diffs,
+  });
+
+  return { record, auditLog: auditLogs[0], auditLogs };
 }
 
 export async function regularizeAttendanceInTransaction(params: RegularizeAttendanceTxParams) {
@@ -356,9 +627,54 @@ export async function findAuditLogsByAttendanceId(attendanceRecordId: string) {
     where: { attendanceRecordId },
     include: {
       admin: {
-        select: { id: true, name: true, email: true },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          alias: true,
+          role: { select: { code: true, name: true } },
+        },
+      },
+      employee: {
+        select: { id: true, name: true, email: true, alias: true, empId: true },
       },
     },
     orderBy: { createdAt: 'desc' },
+  });
+}
+
+export async function findAuditLogsLedger(filters?: {
+  employeeId?: string;
+  adminId?: string;
+  category?: string;
+  workDate?: string;
+  limit?: number;
+}) {
+  return prisma.attendanceAuditLog.findMany({
+    where: {
+      ...(filters?.employeeId ? { employeeId: filters.employeeId } : {}),
+      ...(filters?.adminId ? { adminId: filters.adminId } : {}),
+      ...(filters?.category ? { category: filters.category } : {}),
+      ...(filters?.workDate ? { attendanceRecord: { workDate: filters.workDate } } : {}),
+    },
+    include: {
+      admin: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          alias: true,
+          role: { select: { code: true, name: true } },
+        },
+      },
+      employee: {
+        select: { id: true, name: true, email: true, alias: true, empId: true },
+      },
+      attendanceRecord: {
+        select: { id: true, workDate: true, status: true },
+      },
+    },
+    orderBy: [{ createdAt: 'desc' }],
+    take: filters?.limit ?? 150,
   });
 }

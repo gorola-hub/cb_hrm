@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireAuthenticatedUser } from '@/lib/apiHelpers';
 import { generateSsoToken, getSsoBridgeUrl } from '@/service/sso.service';
 
-export async function GET(_request?: Request) {
+export async function GET(request?: Request) {
   try {
-    const session = await auth();
+    const { user, response } = await requireAuthenticatedUser(request?.headers);
+    if (response || !user) {
+      return response!;
+    }
 
-    if (!session?.user?.id || !session?.user?.email) {
+    if (!user.email) {
       return NextResponse.json(
         {
           success: false,
@@ -20,8 +23,8 @@ export async function GET(_request?: Request) {
     }
 
     const userPayload = {
-      id: session.user.id,
-      email: session.user.email,
+      id: user.id,
+      email: user.email,
     };
 
     const token = generateSsoToken(userPayload);

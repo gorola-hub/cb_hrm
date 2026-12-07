@@ -137,24 +137,28 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
 - When an Administrator approves a leave request (`status = APPROVED`), the system automatically ensures attendance records for all dates within the inclusive `[startDate, endDate]` range (excluding Saturdays/Sundays) are set to status `LV`.
 - If an employee later punches in on an approved leave date, the punch overrides `LV` to `IN_PROGRESS` and subsequently evaluates based on hours worked.
 
-#### Rule BR-REG-001: Admin Regularization Audit Trail
-- An Administrator can manually edit an attendance record (punch times, status, breaks) directly from `/admin/attendance` or by approving an employee request on `/admin/regularizations`.
-- Every administrative change requires a non-empty `reason` string.
-- An immutable `AttendanceAuditLog` entry is generated recording:
-  - `adminId`
-  - `previousValues` (full JSON snapshot)
-  - `newValues` (full JSON snapshot)
-  - `reason`
-  - `createdAt` timestamp
+#### Rule BR-REG-001: Admin & HR Regularization Audit Trail (Read-Only Ledger)
+- An Administrator can manually edit an attendance record (punch times, status, and individual `BreakRecord` intervals) directly from `/admin/attendance`, from the Admin Employee Calendar `DayDetailModal`, or by approving an employee request on `/admin/regularizations`.
+- Every administrative change requires a non-empty `reason` string and is gated on backend `requireAdminUser()`.
+- When individual break intervals (`breaks`) are submitted, `hrm_break_records` are synced atomically inside `prisma.$transaction`, recalculating `totalBreakMinutes`, `netWorkMinutes`, and status (preserving `IN_PROGRESS` when `lastPunchOut` stays `null`).
+- Immutable append-only `AttendanceAuditLog` (`hrm_attendance_audit_logs`) rows are written **one row per changed field** inside the same transaction, recording:
+  - `adminId` + `changedByRole` (who made the change — Admin today, HR later)
+  - `employeeId` + `attendanceRecordId`
+  - `category` (`ATTENDANCE` | `BREAK`) & `source` (`DIRECT_EDIT` | `REQUEST_APPROVAL`)
+  - `fieldChanged`, `oldValue`, `newValue` (original value vs. updated value)
+  - `previousValues` / `newValues` JSON snapshots
+  - `reason` and `createdAt` timestamp
+- Exposed as a strictly **read-only Audit History** tab on `/admin/regularizations` (`GET /api/admin/audit-logs`, zero edit/delete endpoints).
 - The attendance record is flagged with `isRegularized = true`.
 
-#### Rule BR-REG-002: Employee Self-Service Regularization Requests
-- Non-admin employees (`BROKER`, `ACCOUNTANT`) can click any past/current `ANOMALY_STALE`, `A`, `HD`, or `P` day in their monthly calendar `DayDetailModal` to submit a regularization request (`hrm_regularization_requests`) proposing `requestedPunchIn`, `requestedPunchOut`, and a mandatory `reason`.
-- Future IST dates, invalid time ranges (`requestedPunchOut <= requestedPunchIn`), blank reasons, and duplicate `PENDING` requests for the same `(userId, workDate)` are rejected.
-- Employees can cancel their own `PENDING` requests.
-- Administrators review requests in `/admin/regularizations` (badged in `Navbar` and previewed on Admin `/dashboard`):
-  - **Approve:** Runs inside `prisma.$transaction`, creates/updates `hrm_attendance_records` (auto-closing any open breaks, recalculating gross/net/timeliness/status, setting `isRegularized = true`), records an immutable `AttendanceAuditLog`, and sets request status to `APPROVED`.
-  - **Reject:** Requires non-empty `adminNotes` and marks the request `REJECTED` without altering `hrm_attendance_records`.
+#### Rule BR-REG-002: Separate Employee Attendance & Break Regularization Requests
+- **Attendance Regularization (`hrm_regularization_requests`):** Non-admin employees (`BROKER`, `ACCOUNTANT`) click any past/current `ANOMALY_STALE`, `A`, `HD`, or `P` day in `DayDetailModal` to propose `requestedPunchIn`, `requestedPunchOut`, and a mandatory `reason`.
+- **Break Regularization (`hrm_break_regularization_requests`):** Non-admin employees can click any `IN_PROGRESS` (active shift!), `ANOMALY_STALE`, `P`, `HD`, or `A` record in `DayDetailModal` to request a separate break fix (`ADD` missed break, `EDIT` break start/end, or `DELETE` accidental break) with a mandatory `reason` — never touching punch-in/out or ending an active `IN_PROGRESS` shift.
+- Future IST dates, invalid time ranges (`requestedPunchOut <= requestedPunchIn`, `requestedBreakEnd <= requestedBreakStart`), out-of-bounds or overlapping break intervals, blank reasons, and duplicate `PENDING` requests are rejected at the backend.
+- Employees can cancel their own `PENDING` attendance or break requests.
+- Administrators review requests in one `/admin/regularizations` page with 2 tabs (**Regularization Requests** showing **Attendance Regularizations** and **Break Regularizations** side-by-side in separate columns | **Audit History**), combined `Navbar` badge, and combined top-2 preview card on `AdminDashboard`:
+  - **Approve:** Runs inside `prisma.$transaction`, updates `hrm_attendance_records` and/or `hrm_break_records`, recalculates totals/status, sets `isRegularized = true`, records field-level `AttendanceAuditLog` entries with actor info, and marks the request `APPROVED`.
+  - **Reject:** Requires non-empty `adminNotes` and marks the request `REJECTED` without altering attendance or break records.
 
 ---
 
@@ -201,7 +205,7 @@ Permissions are stored in the shared CRM `permissions` table under categories `A
 - **FR-AUTH-001:** Users must log in using their CRM email and password verified via bcrypt.
 - **FR-AUTH-002:** Inactive users (`isActive = false` in CRM) must be rejected with code `AUTH_ACCOUNT_INACTIVE`.
 - **FR-AUTH-003:** Deactivating a user in CRM must immediately prevent further logins or active token usage in HRM.
-- **FR-AUTH-004:** The system must verify IP restrictions if configured on the user in the shared database.
+- **FR-AUTH-004:** Enforce CRM's `allowed_ips` whitelist and `'settings:ip-restrictions'` / `ADMIN` bypass consistently at login (`auth.ts` & `/api/auth/login`), SSR page layouts (`/ip-blocked`), and all authenticated API routes (`403 IP_RESTRICTED` across `/api/attendance/*`, `/api/leaves/*`, `/api/regularizations/*`, `/api/admin/*`, `/api/auth/sso/token`).
 
 ### IST Clock & Shift Attendance
 - **FR-ATT-001:** The dashboard must display a real-time digital clock synchronized to Indian Standard Time (IST).

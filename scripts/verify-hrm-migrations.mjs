@@ -8,6 +8,7 @@ const HRM_OWNED_ENUMS = new Set([
   'leavetype',
   'leavestatus',
   'regularizationstatus',
+  'breakregularizationaction',
 ]);
 
 function stripSqlCommentsAndLiterals(sql) {

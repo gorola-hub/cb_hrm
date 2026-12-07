@@ -38,10 +38,13 @@ describe('Phase 10 — Production Hardening & GitHub Actions CI/CD Pipeline', ()
     expect(joinedSql).toContain('CREATE TABLE IF NOT EXISTS "users"');
     expect(joinedSql).toContain('CREATE TABLE IF NOT EXISTS "permissions"');
     expect(joinedSql).toContain('CREATE TABLE IF NOT EXISTS "role_permissions"');
+    expect(joinedSql).toContain('CREATE TABLE IF NOT EXISTS "allowed_ips"');
 
-    // Existing DB (users table present) -> must skip DDL completely
+    // Existing DB (users & allowed_ips tables present) -> must skip DDL completely
     const existingDbClient = {
-      $queryRawUnsafe: vi.fn().mockResolvedValue([{ regclass: 'users' }]),
+      $queryRawUnsafe: vi
+        .fn()
+        .mockResolvedValue([{ users_reg: 'users', ips_reg: 'allowed_ips' }]),
       $executeRawUnsafe: vi.fn(),
     };
     const skippedResult = await mod.bootstrapCiCrmTables(existingDbClient);

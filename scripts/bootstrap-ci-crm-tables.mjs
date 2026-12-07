@@ -81,6 +81,19 @@ export const CI_CRM_TABLES_DDL = [
     CONSTRAINT "role_permissions_permissionCode_fkey" FOREIGN KEY ("permissionCode") REFERENCES "permissions"("code") ON DELETE CASCADE ON UPDATE CASCADE
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "role_permissions_roleId_permissionCode_key" ON "role_permissions"("roleId", "permissionCode")`,
+  `CREATE TABLE IF NOT EXISTS "allowed_ips" (
+    "id" TEXT NOT NULL,
+    "ipAddress" TEXT NOT NULL,
+    "label" TEXT NOT NULL,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdByUserId" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "allowed_ips_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "allowed_ips_createdByUserId_fkey" FOREIGN KEY ("createdByUserId") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS "allowed_ips_ipAddress_idx" ON "allowed_ips"("ipAddress")`,
+  `CREATE INDEX IF NOT EXISTS "allowed_ips_isActive_idx" ON "allowed_ips"("isActive")`,
 ];
 
 /**
@@ -89,11 +102,11 @@ export const CI_CRM_TABLES_DDL = [
  */
 export async function bootstrapCiCrmTables(prismaClient) {
   const result = await prismaClient.$queryRawUnsafe(
-    `SELECT to_regclass('public.users')::text AS regclass`
+    `SELECT to_regclass('public.users')::text AS users_reg, to_regclass('public.allowed_ips')::text AS ips_reg`
   );
-  const existing = Array.isArray(result) ? result[0]?.regclass : null;
-  if (existing) {
-    return { skipped: true, reason: 'users table already exists' };
+  const row = Array.isArray(result) ? result[0] : null;
+  if (row?.users_reg && row?.ips_reg) {
+    return { skipped: true, reason: 'users and allowed_ips tables already exist' };
   }
 
   for (const stmt of CI_CRM_TABLES_DDL) {

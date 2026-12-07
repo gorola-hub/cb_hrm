@@ -1,6 +1,7 @@
 import { AttendanceStatus, RegularizationStatus } from '@prisma/client';
 import { getISTDateString } from '@/lib/dateUtils';
 import { findAttendanceForRegularizationByUserDate } from '@/repository/adminAttendance.repository';
+import { countPendingBreakRegularizations } from '@/repository/breakRegularization.repository';
 import {
   approveRegularizationInTransaction,
   cancelRegularizationRequest,
@@ -102,6 +103,18 @@ export async function submitRegularizationRequest(
     input.workDate
   );
 
+  if (existingAttendance?.status === 'IN_PROGRESS') {
+    return {
+      success: false as const,
+      error: {
+        code: 'ATT_SHIFT_STILL_ACTIVE',
+        message:
+          'Active shifts cannot use attendance regularization. Use Break Regularization for mid-shift break corrections.',
+        status: 400,
+      },
+    };
+  }
+
   const request = await createRegularizationRequest({
     userId,
     attendanceRecordId: existingAttendance?.id ?? null,
@@ -172,7 +185,11 @@ export async function listAdminRegularizations(status?: RegularizationStatus) {
 }
 
 export async function getPendingRegularizationCount() {
-  return countPendingRegularizations();
+  const [attPending, brkPending] = await Promise.all([
+    countPendingRegularizations(),
+    countPendingBreakRegularizations(),
+  ]);
+  return attPending + brkPending;
 }
 
 export async function approveRegularizationRequest(
@@ -247,6 +264,7 @@ export async function approveRegularizationRequest(
     status: overrides?.status,
     adminId,
     reason: auditReason,
+    source: 'REQUEST_APPROVAL',
   });
 
   if (!prepared.success) {

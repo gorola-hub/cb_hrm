@@ -29,11 +29,17 @@ interface FiltersMeta {
 
 interface AuditLogEntry {
   id: string;
+  category?: string;
+  source?: string;
+  changedByRole?: string | null;
+  fieldChanged?: string | null;
+  oldValue?: string | null;
+  newValue?: string | null;
   reason: string;
   createdAt: string;
   previousValues: Record<string, unknown>;
   newValues: Record<string, unknown>;
-  admin: { id: string; name: string; email: string };
+  admin: { id: string; name: string; email: string; alias?: string | null };
 }
 
 function getLiveBadge(entry: RosterEntryItem) {
@@ -641,8 +647,22 @@ export function LiveRosterTable() {
                     key={log.id}
                     className="bg-secondary border border-border rounded-xl p-3 space-y-1.5 text-xs"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-foreground">{log.admin.name}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-foreground">
+                          {log.admin.alias || log.admin.name}
+                        </span>
+                        {log.changedByRole && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-card border border-border text-muted-foreground">
+                            {log.changedByRole}
+                          </span>
+                        )}
+                        {log.category && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-[#ffd700] border border-amber-500/30">
+                            {log.category}
+                          </span>
+                        )}
+                      </div>
                       <span className="font-mono text-muted-foreground">
                         {new Date(log.createdAt).toLocaleString()}
                       </span>
@@ -651,12 +671,25 @@ export function LiveRosterTable() {
                       <strong className="text-amber-700 dark:text-[#ffd700]">Reason:</strong>{' '}
                       {log.reason}
                     </p>
-                    <div className="font-mono text-[11px] text-muted-foreground">
-                      Status: {String(log.previousValues?.status ?? 'NONE')} →{' '}
-                      {String(log.newValues?.status ?? '')} | Net:{' '}
-                      {String(log.previousValues?.netWorkMinutes ?? 0)}m →{' '}
-                      {String(log.newValues?.netWorkMinutes ?? 0)}m
-                    </div>
+                    {log.fieldChanged ? (
+                      <div className="font-mono text-[11px] text-muted-foreground">
+                        <strong className="text-foreground">{log.fieldChanged}:</strong>{' '}
+                        <span className="text-rose-700 dark:text-rose-400">
+                          {log.oldValue ?? 'None'}
+                        </span>{' '}
+                        →{' '}
+                        <span className="text-emerald-700 dark:text-emerald-400">
+                          {log.newValue ?? 'None'}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="font-mono text-[11px] text-muted-foreground">
+                        Status: {String(log.previousValues?.status ?? 'NONE')} →{' '}
+                        {String(log.newValues?.status ?? '')} | Net:{' '}
+                        {String(log.previousValues?.netWorkMinutes ?? 0)}m →{' '}
+                        {String(log.newValues?.netWorkMinutes ?? 0)}m
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

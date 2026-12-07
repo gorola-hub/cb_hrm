@@ -1,6 +1,8 @@
 import { ALLOWED_ATTENDANCE_ROLES, EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
+import { getClientIp } from '@/lib/ipUtils';
+import { isAccessAllowedFromIp } from '@/service/ipRestriction.service';
 
 export function errorResponse(code: string, message: string, status: number = 400) {
   return NextResponse.json(
@@ -12,7 +14,20 @@ export function errorResponse(code: string, message: string, status: number = 40
   );
 }
 
-export async function requireAuthenticatedUser() {
+async function resolveSafeRequestIp(requestHeaders?: Headers): Promise<string | null> {
+  if (requestHeaders) {
+    return getClientIp(requestHeaders);
+  }
+  try {
+    const { headers } = await import('next/headers');
+    const hList = await headers();
+    return getClientIp(hList);
+  } catch {
+    return null;
+  }
+}
+
+export async function requireAuthenticatedUser(requestHeaders?: Headers) {
   const session = await auth();
   if (!session?.user?.id) {
     return {
@@ -20,11 +35,27 @@ export async function requireAuthenticatedUser() {
       response: errorResponse('AUTH_UNAUTHORIZED', 'You must be signed in to perform this action.', 401),
     };
   }
+
+  const clientIp = await resolveSafeRequestIp(requestHeaders);
+  if (clientIp) {
+    const ipPermitted = await isAccessAllowedFromIp(session.user.id, clientIp);
+    if (!ipPermitted) {
+      return {
+        user: null,
+        response: errorResponse(
+          'IP_RESTRICTED',
+          'Access denied: Your IP address is not authorized.',
+          403
+        ),
+      };
+    }
+  }
+
   return { user: session.user, response: null };
 }
 
-export async function requireAdminUser() {
-  const { user, response } = await requireAuthenticatedUser();
+export async function requireAdminUser(requestHeaders?: Headers) {
+  const { user, response } = await requireAuthenticatedUser(requestHeaders);
   if (response || !user) {
     return { user: null, response };
   }
@@ -45,8 +76,8 @@ export async function requireAdminUser() {
  * Ensures the signed-in user is permitted to view or submit personal leave requests.
  * Administrative and executive oversight roles (ADMIN, OWNER) are blocked at the API boundary.
  */
-export async function requireLeaveApplicantUser() {
-  const { user, response } = await requireAuthenticatedUser();
+export async function requireLeaveApplicantUser(requestHeaders?: Headers) {
+  const { user, response } = await requireAuthenticatedUser(requestHeaders);
   if (response || !user) {
     return { user: null, response };
   }
@@ -72,8 +103,8 @@ export async function requireLeaveApplicantUser() {
  * Ensures the signed-in user belongs to an attendance-eligible role (BROKER or ACCOUNTANT).
  * ADMIN and OWNER are blocked at the API boundary with 403 ATT_ROLE_NOT_ELIGIBLE.
  */
-export async function requireAttendanceParticipantUser() {
-  const { user, response } = await requireAuthenticatedUser();
+export async function requireAttendanceParticipantUser(requestHeaders?: Headers) {
+  const { user, response } = await requireAuthenticatedUser(requestHeaders);
   if (response || !user) {
     return { user: null, response };
   }

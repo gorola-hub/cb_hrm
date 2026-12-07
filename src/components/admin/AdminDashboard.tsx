@@ -69,9 +69,13 @@ interface PendingLeavePreviewItem {
 
 interface PendingRegularizationPreviewItem {
   id: string;
+  kind?: 'ATTENDANCE' | 'BREAK';
+  action?: 'ADD' | 'EDIT' | 'DELETE' | null;
   workDate: string;
   requestedPunchIn: string | null;
   requestedPunchOut: string | null;
+  requestedBreakStart?: string | null;
+  requestedBreakEnd?: string | null;
   reason: string;
   user: { id: string; name: string; alias: string | null };
 }
@@ -538,25 +542,43 @@ export function AdminDashboard() {
               </p>
             ) : (
               <ul className="space-y-2.5">
-                {data.pendingRegularizationsPreview.slice(0, 2).map((reg) => (
-                  <li
-                    key={reg.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/60 px-3.5 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-foreground">
-                        {reg.user.alias || reg.user.name}
-                      </p>
-                      <p className="text-muted-foreground truncate">{reg.reason}</p>
-                    </div>
-                    <div className="text-right shrink-0 font-mono text-[11px] text-muted-foreground">
-                      <div>{reg.workDate}</div>
-                      <div>
-                        {formatISTTime(reg.requestedPunchIn)} – {formatISTTime(reg.requestedPunchOut)}
+                {data.pendingRegularizationsPreview.slice(0, 2).map((reg) => {
+                  const isBreak = reg.kind === 'BREAK';
+                  return (
+                    <li
+                      key={`${reg.kind ?? 'ATTENDANCE'}-${reg.id}`}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/60 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-semibold text-foreground">
+                            {reg.user.alias || reg.user.name}
+                          </p>
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                              isBreak
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-[#ffd700] border-amber-500/30'
+                                : 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30'
+                            }`}
+                          >
+                            {isBreak ? `BREAK • ${reg.action ?? 'EDIT'}` : 'ATTENDANCE'}
+                          </span>
+                        </div>
+                        <p className="text-muted-foreground truncate mt-0.5">{reg.reason}</p>
                       </div>
-                    </div>
-                  </li>
-                ))}
+                      <div className="text-right shrink-0 font-mono text-[11px] text-muted-foreground">
+                        <div>{reg.workDate}</div>
+                        <div>
+                          {isBreak
+                            ? reg.action === 'DELETE'
+                              ? 'Remove Break'
+                              : `${formatISTTime(reg.requestedBreakStart)} – ${formatISTTime(reg.requestedBreakEnd)}`
+                            : `${formatISTTime(reg.requestedPunchIn)} – ${formatISTTime(reg.requestedPunchOut)}`}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

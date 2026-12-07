@@ -83,14 +83,27 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
       pendingRegularizationsPreview: [
         {
           id: 'reg_1',
+          kind: 'ATTENDANCE',
           workDate: '2026-12-06',
           requestedPunchIn: '2026-12-06T19:00:00+05:30',
           requestedPunchOut: '2026-12-07T04:00:00+05:30',
           reason: 'Power outage',
           user: { id: 'u8', name: 'Boston User', alias: 'Boston' },
         },
+        {
+          id: 'breq_1',
+          kind: 'BREAK',
+          action: 'ADD',
+          workDate: '2026-12-07',
+          requestedPunchIn: null,
+          requestedPunchOut: null,
+          requestedBreakStart: '2026-12-07T20:00:00+05:30',
+          requestedBreakEnd: '2026-12-07T20:20:00+05:30',
+          reason: 'Missed break log',
+          user: { id: 'u9', name: 'Denver User', alias: 'DenverBreak' },
+        },
       ],
-      pendingRegularizationCount: 1,
+      pendingRegularizationCount: 2,
     },
   };
 
@@ -123,10 +136,12 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
     expect(screen.getByText('Total Breaks of the Day')).toBeInTheDocument();
     expect(screen.getAllByText('Vegas').length).toBeGreaterThanOrEqual(2);
 
-    // Pending Leave & Regularization previews with View All links
+    // Pending Leave & Regularization previews (attendance + break) with View All links
     expect(screen.getByText('Houston')).toBeInTheDocument();
     expect(screen.getByText('Phoenix')).toBeInTheDocument();
     expect(screen.getByText('Boston')).toBeInTheDocument();
+    expect(screen.getByText('DenverBreak')).toBeInTheDocument();
+    expect(screen.getByText('BREAK • ADD')).toBeInTheDocument();
 
     const viewAllLinks = screen.getAllByRole('link', { name: /view all/i });
     const hrefs = viewAllLinks.map((a) => a.getAttribute('href'));

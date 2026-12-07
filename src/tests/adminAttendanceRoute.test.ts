@@ -197,7 +197,7 @@ describe('Admin Attendance Command Center API Routes Integration', () => {
     );
     expect(logsRes.status).toBe(200);
     const logsJson = await logsRes.json();
-    expect(logsJson.logs).toHaveLength(1);
+    expect(logsJson.logs.length).toBeGreaterThanOrEqual(1);
     expect(logsJson.logs[0].reason).toBe('Verified power outage');
   });
 

@@ -94,12 +94,18 @@ export function Navbar({
 
     const refreshPendingRegularizations = async () => {
       try {
-        const res = await fetch('/api/admin/regularizations?status=PENDING', {
-          cache: 'no-store',
-        });
-        const json = await res.json();
-        if (res.ok && json.success && json.data) {
-          setPendingRegularizationCount(json.data.pendingCount ?? 0);
+        const [attRes, brkRes] = await Promise.all([
+          fetch('/api/admin/regularizations?status=PENDING', { cache: 'no-store' }),
+          fetch('/api/admin/break-regularizations?status=PENDING', { cache: 'no-store' }),
+        ]);
+        const attJson = attRes.ok ? await attRes.json().catch(() => null) : null;
+        const brkJson = brkRes.ok ? await brkRes.json().catch(() => null) : null;
+        const attCount =
+          attJson?.success && attJson?.data ? Number(attJson.data.pendingCount ?? 0) : 0;
+        const brkCount =
+          brkJson?.success && brkJson?.data ? Number(brkJson.data.pendingCount ?? 0) : 0;
+        if (attJson?.success || brkJson?.success) {
+          setPendingRegularizationCount(attCount + brkCount);
         }
       } catch {
         // Ignore transient network failures

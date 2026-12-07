@@ -24,6 +24,7 @@ Both CB CRM and CB HRM connect to the **same PostgreSQL database instance** (`cb
 |                                            | * hrm_holidays                             |
 |                                            | * hrm_attendance_audit_logs                |
 |                                            | * hrm_regularization_requests              |
+|                                            | * hrm_break_regularization_requests        |
 +--------------------------------------------+--------------------------------------------+
 ```
 
@@ -45,7 +46,9 @@ Both CB CRM and CB HRM connect to the **same PostgreSQL database instance** (`cb
       │                       │
       │                       ├─── (1:N) ───> [ hrm_attendance_audit_logs ]
       │                       │
-      │                       └─── (1:N) ───> [ hrm_regularization_requests ] (Optional link)
+      │                       ├─── (1:N) ───> [ hrm_regularization_requests ] (Optional link)
+      │                       │
+      │                       └─── (1:N) ───> [ hrm_break_regularization_requests ]
       │
       ├─── (1:N) ───> [ hrm_leave_requests ] (Employee)
       │
@@ -53,7 +56,11 @@ Both CB CRM and CB HRM connect to the **same PostgreSQL database instance** (`cb
       │
       ├─── (1:N) ───> [ hrm_regularization_requests ] (Employee)
       │
-      └─── (1:N) ───> [ hrm_regularization_requests ] (Reviewer / Admin)
+      ├─── (1:N) ───> [ hrm_regularization_requests ] (Reviewer / Admin)
+      │
+      ├─── (1:N) ───> [ hrm_break_regularization_requests ] (Employee)
+      │
+      └─── (1:N) ───> [ hrm_break_regularization_requests ] (Reviewer / Admin)
 ```
 
 ---
@@ -183,7 +190,8 @@ Employee-submitted attendance regularization requests reviewed by Administrators
 | `attendanceRecordId` | String | Nullable, Foreign Key $\rightarrow$ `hrm_attendance_records.id`, `onDelete: SetNull` | Optional existing attendance record (null when requesting for an unpunched `A` day) |
 | `workDate` | String | Non-null | Target IST business date `"YYYY-MM-DD"` |
 | `requestedPunchIn` | DateTime | Non-null | Proposed UTC punch-in timestamp (entered in IST) |
-| `requestedPunchOut` | DateTime | Non-null | Proposed UTC punch-out timestamp (entered in IST) |
+| `requestedPunchOut` | DateTime | Nullable | Proposed UTC punch-out timestamp (`null` allowed when regularizing breaks on an active `IN_PROGRESS` shift) |
+| `requestedBreaks` | Json | Nullable | Optional JSON array of corrected break intervals (`[{ id?, breakStart, breakEnd }]`) |
 | `reason` | String | Non-null | Mandatory employee explanation |
 | `status` | Enum (`RegularizationStatus`) | Non-null, Default: `PENDING` | `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED` |
 | `reviewedBy` | String | Nullable, Foreign Key $\rightarrow$ `users.id` | Administrator who approved or rejected the request |
@@ -271,24 +279,31 @@ Official corporate public holidays recognized by Capital Bridge.
 ---
 
 ### 4.7 `hrm_attendance_audit_logs`
-Immutable audit history recording all manual administrative edits and regularizations.
+Immutable, append-only audit ledger recording all manual administrative/HR edits and approved regularizations (both Attendance and Break changes).
 
 | Column Name | Type | Constraints | Description |
 |---|---|---|---|
 | `id` | String | Primary Key, `@default(cuid())` | Unique audit record ID |
 | `attendanceRecordId`| String | Foreign Key $\rightarrow$ `hrm_attendance_records.id`, `onDelete: Cascade` | Target attendance record ID |
-| `adminId` | String | Foreign Key $\rightarrow$ `users.id` | Administrator performing the edit |
+| `employeeId` | String | Nullable, Foreign Key $\rightarrow$ `users.id` | Employee whose attendance or break was modified |
+| `adminId` | String | Foreign Key $\rightarrow$ `users.id` | Actor (Admin / future HR) performing the edit |
+| `changedByRole` | String | Nullable | Snapshot of actor role code (e.g. `ADMIN`, future `HR`) |
+| `category` | String | Non-null, Default: `"ATTENDANCE"` | `"ATTENDANCE"` or `"BREAK"` |
+| `source` | String | Non-null, Default: `"DIRECT_EDIT"` | `"DIRECT_EDIT"` or `"REQUEST_APPROVAL"` |
+| `fieldChanged` | String | Nullable | Specific field or break action changed (e.g. `First Punch-In`, `Status`, `Break Edited`) |
+| `oldValue` | String | Nullable, `@db.Text` | Original human-readable field value before change |
+| `newValue` | String | Nullable, `@db.Text` | Updated human-readable field value after change |
 | `previousValues` | Json | Non-null | JSON snapshot of record state before edit |
 | `newValues` | Json | Non-null | JSON snapshot of record state after edit |
-| `reason` | String | Non-null | Mandatory administrative explanation |
+| `reason` | String | Non-null | Mandatory administrative/HR explanation |
 | `createdAt` | DateTime | Default: `now()` | Timestamp of modification |
 
-- **Indexes:** `@@index([attendanceRecordId])`
+- **Indexes:** `@@index([attendanceRecordId])`, `@@index([employeeId, createdAt])`, `@@index([category, createdAt])`
 
 ---
 
 ### 4.8 `hrm_regularization_requests`
-Employee-submitted attendance regularization requests reviewed by Administrators on `/admin/regularizations`.
+Employee-submitted **attendance** (punch-in/punch-out) regularization requests reviewed by Administrators on `/admin/regularizations`.
 
 | Column Name | Type | Constraints | Description |
 |---|---|---|---|
@@ -306,6 +321,30 @@ Employee-submitted attendance regularization requests reviewed by Administrators
 | `createdAt` / `updatedAt` | DateTime | Audit timestamps | Submission and update timestamps |
 
 - **Indexes:** `@@index([userId, workDate, status])`, `@@index([status, createdAt])`
+
+---
+
+### 4.9 `hrm_break_regularization_requests`
+Employee-submitted **break** regularization requests (`ADD`, `EDIT`, or `DELETE` break intervals, including during active `IN_PROGRESS` shifts) reviewed on `/admin/regularizations`.
+
+| Column Name | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | String | Primary Key, `@default(cuid())` | Unique break regularization request ID |
+| `userId` | String | Foreign Key $\rightarrow$ `users.id`, `onDelete: Cascade` | Applicant employee ID (`BROKER` / `ACCOUNTANT`) |
+| `attendanceRecordId` | String | Foreign Key $\rightarrow$ `hrm_attendance_records.id`, `onDelete: Cascade` | Target shift attendance record |
+| `breakRecordId` | String | Nullable, Foreign Key $\rightarrow$ `hrm_break_records.id`, `onDelete: SetNull` | Target break record (`null` when `action = ADD`) |
+| `workDate` | String | Non-null | Target IST business date `"YYYY-MM-DD"` |
+| `action` | Enum (`BreakRegularizationAction`) | Non-null | `ADD`, `EDIT`, or `DELETE` |
+| `requestedBreakStart` | DateTime | Nullable | Proposed UTC break start (`ADD` / `EDIT` only) |
+| `requestedBreakEnd` | DateTime | Nullable | Proposed UTC break end (`ADD` / `EDIT` only) |
+| `reason` | String | Non-null | Mandatory employee explanation |
+| `status` | Enum (`RegularizationStatus`) | Non-null, Default: `PENDING` | `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED` |
+| `reviewedBy` | String | Nullable, Foreign Key $\rightarrow$ `users.id` | Reviewer who approved or rejected |
+| `reviewedAt` | DateTime | Nullable | Review timestamp |
+| `adminNotes` | String | Nullable | Mandatory rejection explanation or optional note |
+| `createdAt` / `updatedAt` | DateTime | Audit timestamps | Submission and update timestamps |
+
+- **Indexes:** `@@index([userId, workDate, status])`, `@@index([status, createdAt])`, `@@index([attendanceRecordId])`
 
 ---
 
@@ -393,6 +432,16 @@ model RolePermission {
   @@map("role_permissions")
 }
 
+model AllowedIp {
+  id              String   @id
+  ipAddress       String
+  label           String
+  isActive        Boolean  @default(true)
+  createdByUserId String
+
+  @@map("allowed_ips")
+}
+
 // =============================================================
 // HRM NATIVE MODELS (Managed by HRM migrations)
 // =============================================================
@@ -419,6 +468,12 @@ enum RegularizationStatus {
   APPROVED
   REJECTED
   CANCELLED
+}
+
+enum BreakRegularizationAction {
+  ADD
+  EDIT
+  DELETE
 }
 
 model Shift {
@@ -584,16 +639,26 @@ model Holiday {
 model AttendanceAuditLog {
   id                 String   @id @default(cuid())
   attendanceRecordId String
+  employeeId         String?
   adminId            String
+  changedByRole      String?
+  category           String   @default("ATTENDANCE")
+  source             String   @default("DIRECT_EDIT")
+  fieldChanged       String?
+  oldValue           String?  @db.Text
+  newValue           String?  @db.Text
   previousValues     Json
   newValues          Json
   reason             String
   createdAt          DateTime @default(now())
 
   attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  employee         User?            @relation("EmployeeAuditTargets", fields: [employeeId], references: [id])
   admin            User             @relation("AdminAuditLogs", fields: [adminId], references: [id])
 
   @@index([attendanceRecordId])
+  @@index([employeeId, createdAt])
+  @@index([category, createdAt])
   @@map("hrm_attendance_audit_logs")
 }
 
@@ -620,6 +685,35 @@ model RegularizationRequest {
   @@index([userId, workDate, status])
   @@index([status, createdAt])
   @@map("hrm_regularization_requests")
+}
+
+model BreakRegularizationRequest {
+  id                  String                    @id @default(cuid())
+  userId              String
+  attendanceRecordId  String
+  breakRecordId       String?
+  workDate            String
+  action              BreakRegularizationAction
+  requestedBreakStart DateTime?
+  requestedBreakEnd   DateTime?
+  reason              String
+  status              RegularizationStatus      @default(PENDING)
+  reviewedBy          String?
+  reviewedAt          DateTime?
+  adminNotes          String?
+
+  user             User             @relation("EmployeeBreakRegularizations", fields: [userId], references: [id], onDelete: Cascade)
+  attendanceRecord AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
+  breakRecord      BreakRecord?     @relation(fields: [breakRecordId], references: [id], onDelete: SetNull)
+  reviewer         User?            @relation("ReviewedBreakRegularizations", fields: [reviewedBy], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, workDate, status])
+  @@index([status, createdAt])
+  @@index([attendanceRecordId])
+  @@map("hrm_break_regularization_requests")
 }
 ```
 

@@ -279,6 +279,7 @@ export async function getTodayShiftState(userId: string, referenceTime: Date = n
 }
 
 export interface MonthDayAttendance {
+  id?: string;
   date: string; // YYYY-MM-DD
   dayNumber: number; // 1-31
   dayOfWeek: string; // Sunday, Monday, etc.
@@ -363,6 +364,7 @@ export async function getMonthlyAttendance(
     if (existing) {
       const isNonPunchStatus = existing.status === 'LV' || existing.status === 'WO';
       days.push({
+        id: existing.id,
         date: dateStr,
         dayNumber: day,
         dayOfWeek,

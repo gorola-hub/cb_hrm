@@ -320,6 +320,47 @@ Previously, only Administrators could initiate attendance corrections via the `[
 - Mirrors the proven `Leaves` vs. `Leave Approvals` mental model without cluttering `/admin/attendance`'s timeline view.
 - Guarantees full auditability (`AttendanceAuditLog` + `isRegularized = true`) whether a fix originates from an employee request or a direct Admin edit.
 
+---
+
+### Decision 16: CRM-Synced IP Restriction Enforcement, Admin Calendar Direct Regularization & Break Regularization (`IN_PROGRESS` Included)
+
+**Date:** 2026-12-08  
+**Status:** Accepted  
+
+#### Context
+1. **IP Restriction Parity:** `cb_crm` enforces office IP whitelisting via `allowed_ips` and `'settings:ip-restrictions'` bypass permissions in `role_permissions`, whereas `cb_hrm` (the sole login front-door for both apps) had no IP checks at login, SSR layouts, or API routes. Users on unauthorized IPs could still sign into HRM and access HRM attendance/leave portals until clicking **Open CRM**.
+2. **Admin Calendar Regularization:** Administrators inspecting an employee's monthly calendar via `EmployeeCalendarModal` -> `DayDetailModal` had read-only visibility with no shortcut to regularize that day without navigating back to `/admin/attendance`.
+3. **Granular Break Regularization (Including `IN_PROGRESS` Shifts):** Employees and Admins needed to request and edit individual break intervals (`BreakRecord`: add missed breaks, fix forgotten break-end times, remove accidental breaks), including while an attendance shift is still `IN_PROGRESS` (`lastPunchOut = null`), instead of only overriding an aggregate `totalBreakMinutes` number.
+
+#### Decision
+1. **CRM-Owned IP Restriction Enforced Across All HRM Boundaries (Backend + Frontend):**
+   - Declare `AllowedIp` (`@@map("allowed_ips")`) in `cb_hrm/prisma/schema.prisma` strictly as a **read-only CRM reference model** (zero HRM migrations touch `allowed_ips`; CRM remains the sole UI/admin source of truth for allowed IPs and role bypass permissions).
+   - Port CRM's exact evaluation rule (`isAccessAllowedFromIp(userId, clientIp)`):
+     - Bypass if user is active and `hasPermission(userId, 'settings:ip-restrictions')` is true (`ADMIN` role automatically bypasses; granted roles bypass).
+     - Explicitly disabled IPs (`isActive = false`) in `allowed_ips` are blocked.
+     - Loopback addresses (`127.0.0.1`, `::1`, `localhost`) are permitted unless explicitly disabled.
+     - All other requests must match an active IPv4, IPv6, or IPv4 CIDR entry in `allowed_ips`.
+   - Enforce on **every boundary** (never frontend-only):
+     - Credentials sign-in (`src/lib/auth.ts` / `authenticateUser` & `/api/auth/login`) returning `403 AUTH_UNAUTHORIZED_IP`.
+     - `src/middleware.ts` exempting `/ip-blocked`, `/api/auth/slo`, and `/api/health`.
+     - Server layouts (`(portal)/layout.tsx` & `(admin)/layout.tsx`) redirecting blocked sessions to `/ip-blocked?ip=...`.
+     - Backend API helpers (`requireAuthenticatedUser()` and dependents in `src/lib/apiHelpers.ts`, plus `/api/auth/sso/token`) rejecting unauthorized IPs with `403 IP_RESTRICTED`.
+2. **Admin Direct Regularization Inside Employee Calendar (`DayDetailModal`):**
+   - Pass employee context (`adminTargetEmployee`) from `EmployeeCalendarModal` -> `AttendanceCalendar` -> `DayDetailModal`.
+   - When `ADMIN` inspects a day in an employee's calendar, hide the employee request form and display **`Regularize Attendance`**, opening `<AttendanceEditModal />` pre-filled with that day's data (`POST /api/admin/attendance/regularize`, strictly backend-gated by `requireAdminUser()`) and refreshing the calendar on save. All non-future days (including `LV` / `WO`) are inspectable in Admin calendar mode.
+3. **Separate Break Regularization Workflow (`hrm_break_regularization_requests`) & Field-Level Audit Ledger (`hrm_attendance_audit_logs`):**
+   - **Distinct Flows & Tables:** Keep attendance punch requests (`hrm_regularization_requests` -> `requestedPunchIn`, `requestedPunchOut`) completely separate from break requests (`hrm_break_regularization_requests` -> `attendanceRecordId`, optional `breakRecordId`, `action`: `'ADD' | 'EDIT' | 'DELETE'`, `requestedBreakStart`, `requestedBreakEnd`), plus enum `BreakRegularizationAction`.
+   - **Mid-Shift (`IN_PROGRESS`) Break Requests:** Employees can request break regularizations on `IN_PROGRESS` shifts (as well as `ANOMALY_STALE`, `P`, `HD`, `A`) via `/api/break-regularizations` without touching `firstPunchIn` or `lastPunchOut` (so active shifts stay `IN_PROGRESS`).
+   - **Backend Break Validation:** Every `ADD`/`EDIT` break must satisfy `breakStart < breakEnd`, fall within `[firstPunchIn, lastPunchOut]` (or `[firstPunchIn, referenceTime]` for `IN_PROGRESS`), and not overlap existing breaks for that shift.
+   - **One Unified `/admin/regularizations` Page with 2 Tabs:** Render **Regularization Requests** (side-by-side columns for **Attendance Regularizations** and **Break Regularizations** with independent status filters) and a strictly read-only **Audit History** ledger (backed by `GET /api/admin/audit-logs`, with combined pending badge in `Navbar` and combined top-2 preview in `AdminDashboard`). Both direct regularizations (`AttendanceEditModal`) and request approvals run via `requireAdminUser()`.
+   - **CRM-Style Field-Level Audit Ledger (Upgraded `hrm_attendance_audit_logs`):** Upgrade `hrm_attendance_audit_logs` inside the HRM migration to record one immutable append-only row **per changed field** (`employeeId`, `adminId` + `changedByRole` e.g. `ADMIN` / future `HR`, `category` `ATTENDANCE | BREAK`, `source` `DIRECT_EDIT | REQUEST_APPROVAL`, `fieldChanged`, `oldValue`, `newValue`, `reason`, `createdAt`) alongside `previousValues`/`newValues` snapshots — providing a complete read-only who/what/before/after ledger analogous to CRM `shipment_audit_logs`.
+
+#### Rationale
+- Closing IP checks in HRM eliminates the gap where blocked employees could still enter HRM before hitting CRM.
+- Separating `hrm_break_regularization_requests` from `hrm_regularization_requests` cleanly isolates punch regularization from break-record edits (especially for live `IN_PROGRESS` shifts).
+- Recording granular field-level audit rows in `hrm_attendance_audit_logs` ensures full accountability across Admins and future HR roles.
+
+
 
 
 

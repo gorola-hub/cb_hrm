@@ -23,7 +23,8 @@ All phase execution adheres to the **TDD Phase Format** specified in [TDD_INSTRU
 | **Phase 9** | Shift Master & Employee Shift Assignment | **[x] COMPLETED** | `src/repository/shift.repository.ts`, `src/service/shift.service.ts`, `src/app/api/admin/shifts/`, `src/app/api/admin/shift-assignments/`, `src/components/admin/ShiftMasterManager.tsx`, `src/components/admin/ShiftAssignmentModal.tsx`, `src/app/(admin)/admin/shifts/page.tsx` |
 | **Phase 9.5** | Monthly Paid Leave Accrual, 3-Month Probation Cutoff, Admin Carry-Forward Edit & Cross-Repo Docs | **[x] COMPLETED** | `prisma/schema.prisma`, `prisma/seed.ts`, `src/lib/dateUtils.ts`, `src/service/leaveBalance.service.ts`, `src/service/leave.service.ts`, `src/components/leaves/` |
 | **Phase 10** | Production Deployment (Railway) & CI/CD Pipeline | **[x] COMPLETED** | `.github/workflows/deploy-railway.yml`, `scripts/bootstrap-ci-crm-tables.mjs`, `README.md`, `CONTEXT/deployment_guide.md`, `src/app/api/health/route.ts`, `src/app/api/auth/slo/route.ts` |
-| **Phase 11** | Admin Analytics Dashboard, Attendance Timeline, Dynamic Stale (`shiftEnd + 3h`), Operational Rollover & Regularization Requests | **[ ] PENDING** | `prisma/schema.prisma`, `prisma/migrations/`, `scripts/verify-hrm-migrations.mjs`, `src/lib/`, `src/repository/`, `src/service/`, `src/app/api/`, `src/components/admin/`, `src/components/attendance/`, `src/components/layout/Navbar.tsx`, `src/app/(portal)/dashboard/page.tsx`, `src/app/(admin)/admin/regularizations/page.tsx` |
+| **Phase 11** | Admin Analytics Dashboard, Attendance Timeline, Dynamic Stale (`shiftEnd + 3h`), Operational Rollover & Regularization Requests | **[x] COMPLETED** | `prisma/schema.prisma`, `prisma/migrations/`, `scripts/verify-hrm-migrations.mjs`, `src/lib/`, `src/repository/`, `src/service/`, `src/app/api/`, `src/components/admin/`, `src/components/attendance/`, `src/components/layout/Navbar.tsx`, `src/app/(portal)/dashboard/page.tsx`, `src/app/(admin)/admin/regularizations/page.tsx` |
+| **Phase 12** | CRM-Synced IP Restriction Enforcement, Admin Calendar Regularization, Separate Break Regularization & Field-Level Audit Ledger | **[x] COMPLETED** | `prisma/schema.prisma`, `prisma/migrations/`, `src/lib/ipUtils.ts`, `src/middleware.ts`, `src/app/ip-blocked/page.tsx`, `src/repository/breakRegularization.repository.ts`, `src/service/breakRegularization.service.ts`, `src/app/api/break-regularizations/`, `src/app/api/admin/break-regularizations/`, `src/app/api/admin/audit-logs/`, `src/components/admin/AdminBreakRegularizationTable.tsx`, `src/components/admin/AdminAuditLogTable.tsx`, `src/app/(admin)/admin/regularizations/page.tsx` |
 
 ---
 
@@ -1153,5 +1154,70 @@ Developer pushes to `main` $\rightarrow$ GitHub Actions spins up clean PostgreSQ
 2. At `01:30 IST` after midnight, Admin opens `/admin/attendance` → Operational date stays on yesterday's active night shift; KPI cards are gone; Timeline Roster Table displays Alias, Status, green/blue-and-red Timeline bar with hover tooltips, live work/break totals, `Regularize`, `Audit`, and clickable Employee Calendar modal.
 3. Broker forgets to punch out on `SHIFT_1900` (`19:00–04:00`) → At `07:01 IST` (`shiftEnd + 3h`), record auto-marks `ANOMALY_STALE` → Broker views calendar (seeing `19:00 - --:--` on that cell and `--:--` on Absent days), clicks the day to open `DayDetailModal` with `<ShiftTimelineBar />`, and submits a Regularization Request.
 4. `ADMIN` sees the pending badge increment on `Regularizations` in `Navbar` and in the Dashboard preview card → Opens `/admin/regularizations`, clicks `[Approve]` → `hrm_attendance_records` updates inside `prisma.$transaction`, immutable `AttendanceAuditLog` is created, and Broker's calendar cell updates to `19:00 - 04:00` with `P` + `Regularized` → `npm run ci:quality` passes 100% → ✅ Phase 11 Complete.
+
+---
+
+## 15. Phase 12: CRM-Synced IP Restriction Enforcement, Admin Calendar Regularization, Separate Break Regularization & Field-Level Audit Ledger (Full TDD Format)
+
+#### Root Cause & Requirements
+1. **CRM-Synced IP Restriction (Backend + Frontend):** `cb_hrm` is the login front-door for both portals yet lacks `allowed_ips` enforcement on login, SSR layouts, middleware, and API endpoints (`Decision 16`).
+2. **Admin Employee Calendar Direct Regularization:** Opening an employee's calendar from `/admin/attendance` shows `DayDetailModal` in strict read-only view without a quick Admin regularize action.
+3. **Separate Break Regularization Workflow (`hrm_break_regularization_requests`, Including `IN_PROGRESS` Shifts):** Employees need a dedicated break regularization flow (`ADD` / `EDIT` / `DELETE` break intervals, including mid-shift while `IN_PROGRESS`), cleanly separated from Attendance punch regularization (`hrm_regularization_requests`).
+4. **Read-Only Field-Level Audit Ledger (`hrm_attendance_audit_logs`):** Admins (and future HR roles) need an immutable per-field audit history table (analogous to CRM `shipment_audit_logs`) recording **who** made the change (`adminId` + `changedByRole`), **category** (`ATTENDANCE` | `BREAK`), **source** (`DIRECT_EDIT` | `REQUEST_APPROVAL`), **field changed**, **original value**, **new value**, and **reason**, displayed in a read-only **Audit History** tab on `/admin/regularizations` (one page with 2 tabs: `Regularization Requests` with Attendance & Break side-by-side columns | `Audit History`).
+
+#### Target Files
+- `prisma/schema.prisma`, `prisma/migrations/<timestamp>_add_break_regularization_and_field_audit/migration.sql`, `scripts/verify-hrm-migrations.mjs`, `scripts/bootstrap-ci-crm-tables.mjs`, plus `cb_crm` migration guard sync (`cb_crm/scripts/verify-crm-migrations.mjs`, `cb_crm/src/tests/verifyMigrations.test.ts`)
+- `src/lib/ipUtils.ts`, `src/repository/ipRestriction.repository.ts`, `src/service/ipRestriction.service.ts`
+- `src/middleware.ts`, `src/app/ip-blocked/page.tsx`, `src/lib/auth.ts`, `src/service/auth.service.ts`, `src/app/api/auth/login/route.ts`, `src/app/api/auth/sso/token/route.ts`, `src/lib/apiHelpers.ts`, `src/app/(portal)/layout.tsx`, `src/app/(admin)/layout.tsx`
+- `src/repository/breakRegularization.repository.ts`, `src/service/breakRegularization.service.ts`, `src/repository/adminAttendance.repository.ts`, `src/service/adminAttendance.service.ts`, `src/service/regularization.service.ts`
+- `src/app/api/break-regularizations/route.ts`, `src/app/api/break-regularizations/[id]/cancel/route.ts`, `src/app/api/admin/break-regularizations/route.ts`, `src/app/api/admin/break-regularizations/[id]/approve/route.ts`, `src/app/api/admin/break-regularizations/[id]/reject/route.ts`, `src/app/api/admin/audit-logs/route.ts`, `src/app/api/admin/attendance/regularize/route.ts`
+- `src/components/admin/EmployeeCalendarModal.tsx`, `src/components/attendance/AttendanceCalendar.tsx`, `src/components/attendance/DayDetailModal.tsx`, `src/components/admin/AttendanceEditModal.tsx`, `src/components/admin/AdminRegularizationTable.tsx`, `src/components/admin/AdminAuditLogTable.tsx`, `src/app/(admin)/admin/regularizations/page.tsx`, `src/components/layout/Navbar.tsx`
+- Test files: `src/tests/verifyMigrations.test.ts`, `src/tests/ipRestriction.test.ts`, `src/tests/ipEnforcementRoutes.test.ts`, `src/tests/breakRegularization.test.ts`, `src/tests/regularizationAuditLog.test.ts`, `src/tests/breakRegularizationUi.test.tsx`
+
+---
+
+### Phase 12 Checklist
+
+#### Step 12.1: HRM-Only Break Regularization + Audit Ledger Migration & CRM Guard Sync (RED → GREEN)
+- [x] **RED Test (`src/tests/verifyMigrations.test.ts`):**
+  - Assert migration SQL creating `BreakRegularizationAction` enum, `CREATE TABLE "hrm_break_regularization_requests"`, and `ALTER TABLE "hrm_attendance_audit_logs"` passes `validateHrmMigrationSql()` while any CRM table mutation still fails.
+- [x] **GREEN Implementation:**
+  - Sync `cb_crm/scripts/verify-crm-migrations.mjs` and `cb_crm/src/tests/verifyMigrations.test.ts` with `'breakregularizationaction'` + `'hrm_break_regularization_requests'` check.
+  - Add read-only `model AllowedIp` (`@@map("allowed_ips")`) to `cb_hrm/prisma/schema.prisma` and `allowed_ips` DDL to `scripts/bootstrap-ci-crm-tables.mjs`.
+  - Add `BreakRegularizationAction` enum, `BreakRegularizationRequest` (`hrm_break_regularization_requests`) model, and field-level columns on `AttendanceAuditLog` (`employeeId`, `changedByRole`, `category`, `source`, `fieldChanged`, `oldValue`, `newValue`) in `prisma/schema.prisma`.
+  - Update `scripts/verify-hrm-migrations.mjs`, author & deploy HRM-only migration (`npm run db:migrate && npm run db:generate`), and verify `cb_hrm_test` syncs cleanly via `globalSetup.ts`.
+
+#### Step 12.2: CRM-Parity IP Utility, Service & Auth/API/SSR/Middleware Guards (RED → GREEN)
+- [x] **RED Test (`src/tests/ipRestriction.test.ts`, `src/tests/ipEnforcementRoutes.test.ts`):**
+  - Cover `TS-IP-001..004`: IPv4/IPv6/CIDR matching, disabled IP denial, loopback defaults, `'settings:ip-restrictions'` + `ADMIN` bypass, NextAuth login + `/api/auth/login` rejection (`403 AUTH_UNAUTHORIZED_IP`), `requireAuthenticatedUser()` / attendance / leave / regularization / break-regularization / admin / SSO token routes rejecting with `403 IP_RESTRICTED`, and SSR layouts redirecting blocked sessions to `/ip-blocked`.
+- [x] **GREEN Implementation:**
+  - Port `src/lib/ipUtils.ts`, `src/repository/ipRestriction.repository.ts`, and `src/service/ipRestriction.service.ts` (CRM `allowed_ips` + `role_permissions` as single source of truth).
+  - Enforce `isAccessAllowedFromIp` in `src/lib/auth.ts`, `src/service/auth.service.ts`, `src/app/api/auth/login/route.ts`, `src/app/api/auth/sso/token/route.ts`, `src/lib/apiHelpers.ts`, `src/app/(portal)/layout.tsx`, and `src/app/(admin)/layout.tsx`.
+  - Add `src/middleware.ts` and `src/app/ip-blocked/page.tsx`.
+  - Confirm `npm run test:run src/tests/ipRestriction.test.ts src/tests/ipEnforcementRoutes.test.ts` GREEN.
+
+#### Step 12.3: Separate Break Regularization Workflow (`IN_PROGRESS` Included) & Field-Level Audit Ledger Backend (RED → GREEN)
+- [x] **RED Test (`src/tests/breakRegularization.test.ts`, `src/tests/regularizationAuditLog.test.ts`):**
+  - Cover `TS-BRK-REG-001..003`: Employee break requests (`ADD` / `EDIT` / `DELETE`) on closed, `ANOMALY_STALE`, and active `IN_PROGRESS` shifts (`lastPunchOut = null` preserved!), overlap/out-of-bounds/inverted break interval validation, separation from attendance punch requests, transactional `applyRegularizationTx` break syncing + `hrm_attendance_audit_logs` per-field rows (`adminId`, `changedByRole`, `employeeId`, `category`, `source`, `fieldChanged`, `oldValue`, `newValue`), `GET /api/admin/audit-logs` filtering, and strict `requireAdminUser()` / `requireAttendanceParticipantUser()` backend gates.
+- [x] **GREEN Implementation:**
+  - Create `src/repository/breakRegularization.repository.ts` and `src/service/breakRegularization.service.ts` (reusing shared break validation & transactional audit writer).
+  - Update `src/repository/adminAttendance.repository.ts`, `src/service/adminAttendance.service.ts`, and `src/service/regularization.service.ts` to write CRM-style per-field `hrm_attendance_audit_logs` rows (retaining `previousValues`/`newValues` snapshots) and sync `hrm_break_records` when `breaks` array is passed.
+  - Create API routes: `/api/break-regularizations`, `/api/break-regularizations/[id]/cancel`, `/api/admin/break-regularizations`, `/api/admin/break-regularizations/[id]/approve`, `/api/admin/break-regularizations/[id]/reject`, `/api/admin/audit-logs`, and update `/api/admin/attendance/regularize` + `/api/admin/attendance/[id]/audit-logs`.
+  - Confirm `npm run test:run src/tests/breakRegularization.test.ts src/tests/regularizationAuditLog.test.ts` GREEN.
+
+#### Step 12.4: Admin Calendar Regularize UI, Employee Break Request UI & 3-Tab `/admin/regularizations` Page (RED → GREEN)
+- [x] **RED Test (`src/tests/breakRegularizationUi.test.tsx`):**
+  - Cover `TS-ADM-CAL-REG-001` & `TS-BRK-REG-002..004`:
+    - `EmployeeCalendarModal` -> `AttendanceCalendar` -> `DayDetailModal` hides employee buttons and renders Admin **`Regularize Attendance`** trigger opening `<AttendanceEditModal />` with break-interval editor (`+ Add Break`, edit, remove).
+    - Employee `DayDetailModal` offers **Request Attendance Regularization** (for closed/stale/absent days) and **Request Break Regularization** (including on `IN_PROGRESS` shifts!) submitting to the respective endpoints.
+    - `/admin/regularizations` renders 1 page with 2 tabs (**Regularization Requests** with side-by-side Attendance Regularizations & Break Regularizations columns | **Audit History (Read-Only)**), combined pending badge in `Navbar`, combined top-2 pending preview in `AdminDashboard`, and read-only Who/When/Field/Original/New/Reason rows in Tab 2.
+- [x] **GREEN Implementation:**
+  - Update `EmployeeCalendarModal.tsx`, `AttendanceCalendar.tsx`, `DayDetailModal.tsx`, `AttendanceEditModal.tsx`, `AdminRegularizationTable.tsx`, `AdminBreakRegularizationTable.tsx`, `AdminAuditLogTable.tsx`, `LiveRosterTable.tsx`, `src/app/(admin)/admin/regularizations/page.tsx`, and `Navbar.tsx` (polling combined pending count).
+  - Confirm `npm run test:run src/tests/breakRegularizationUi.test.tsx` GREEN (4/4 passing; plus 13/13 across all UI suites).
+
+#### Step 12.5: Full Regression, Cross-Repo Check & CI Quality Verification
+- [x] Run `npm run ci:quality` in `cb_hrm` (`db:verify-migrations && typecheck && lint && test:run && build` — 45/45 test files, 208/208 tests, 0 errors, 0 warnings) and `npm run db:verify-migrations && npm test -- src/tests/verifyMigrations.test.ts` in `cb_crm` (14 CRM migrations + 5/5 tests) — 100% pass.
+- [x] Mark Phase 12 complete in `CONTEXT/current_state.md` and confirm live `cb_crm` DB remains completely unaffected by tests (`12` attendance rows, `0` break regularization rows).
+
 
 

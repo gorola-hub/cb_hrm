@@ -201,11 +201,15 @@ All employee onboarding, role assignment, and access deactivation happens in ONE
 ### Step 2: Live Attendance Timeline & Employee Calendars (`/admin/attendance`)
 - Automatically stays on the active night-shift operational date after 12:00 AM IST until afternoon rollover.
 - Displays a per-employee **Timeline Roster Table** (Alias, Status, proportional Work/Break Timeline Bar with hover durations, Total Work Time, Total Breaks, Total Break Time).
-- Clicking any employee opens their monthly Attendance Calendar modal; each row also keeps **[Regularize]** and **[Audit]** controls.
+- Clicking any employee opens their monthly Attendance Calendar modal — Admins can also click any day in that calendar and click **[Regularize Attendance]** directly inside the detail modal (in addition to row **[Regularize]** and **[Audit]** controls).
 
-### Step 3: Regularization Requests & Notification Bell (`/admin/regularizations`)
-- Notification badge in the header alerts Admin to employee-submitted regularization requests.
-- Admin reviews proposed punch times and reasons, then clicks **[Approve]** (updating attendance and writing an immutable Audit Log) or **[Reject]** (with mandatory admin notes).
+### Step 3: Regularizations, Break Requests & Audit History (`/admin/regularizations`)
+- Employees submit **Attendance Regularization** (missed punch-in/out on closed/stale/absent days) or **Break Regularization** (`ADD` / `EDIT` / `DELETE` break intervals, including mid-shift while `IN_PROGRESS`) directly from any calendar day modal.
+- Notification badge in the header alerts Admin across two tabs on `/admin/regularizations`:
+  1. **Regularization Requests (Side-by-Side Columns):**
+     - **Attendance Regularizations (Left Column):** Review/adjust punch times and click **[Approve]** or **[Reject]** (mandatory admin notes).
+     - **Break Regularizations (Right Column):** Review/adjust break intervals (`breakStart` / `breakEnd`) and click **[Approve]** or **[Reject]**.
+  2. **Audit History (Read-Only):** Permanent immutable table showing **who** made each regularization change (`Admin` / future `HR`), **which field**, **original value**, **new value**, and **reason**.
 
 ### Step 4: Notification Bell & Leave Approvals (`/admin/leaves`)
 - Notification Bell in header alerts Admin to new leave requests.
@@ -227,4 +231,4 @@ All employee onboarding, role assignment, and access deactivation happens in ONE
 - Approved Leave (LV): Automatically assigned upon leave approval
 - Late (L): Punch-in > 15 minutes after shift start
 - Night Shift Date: Always locked to the first punch-in date
-- Employee Management: Exclusively done in CRM; synced automatically to HRM
+- Employee & IP Management: Exclusively configured in CRM (`allowed_ips` & `role_permissions`); enforced identically across both CRM and HRM

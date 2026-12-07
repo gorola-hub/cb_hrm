@@ -50,7 +50,11 @@ const STATUS_BADGE: Record<string, string> = {
   CANCELLED: 'bg-zinc-500/15 text-zinc-600 dark:text-zinc-400 border-zinc-500/30',
 };
 
-export function AdminRegularizationTable() {
+export function AdminRegularizationTable({
+  columns = 2,
+}: {
+  columns?: 1 | 2;
+} = {}) {
   const [statusFilter, setStatusFilter] = useState<RegularizationStatusFilter>('PENDING');
   const [requests, setRequests] = useState<RegularizationRequestItem[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
@@ -233,7 +237,9 @@ export function AdminRegularizationTable() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div
+          className={`grid grid-cols-1 ${columns === 2 ? 'lg:grid-cols-2' : ''} gap-4`}
+        >
           {requests.map((item) => {
             const displayAlias = item.user.alias || item.user.name;
             const edit = editedTimes[item.id] ?? { punchIn: '', punchOut: '' };

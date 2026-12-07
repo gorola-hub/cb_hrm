@@ -1,5 +1,8 @@
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
+import { getClientIp } from '@/lib/ipUtils';
+import { isAccessAllowedFromIp } from '@/service/ipRestriction.service';
 import { Navbar } from '@/components/layout/Navbar';
 import { SessionSyncProvider } from '@/components/providers/SessionSyncProvider';
 import { LenisProvider } from '@/components/providers/LenisProvider';
@@ -21,6 +24,12 @@ export default async function PortalLayout({
   const ownerRedirect = getOwnerCrmRedirectUrl(session.user);
   if (ownerRedirect) {
     redirect(ownerRedirect);
+  }
+
+  const clientIp = getClientIp(await headers());
+  const ipPermitted = await isAccessAllowedFromIp(session.user.id, clientIp);
+  if (!ipPermitted) {
+    redirect(`/ip-blocked?ip=${encodeURIComponent(clientIp)}`);
   }
 
   const isAdmin = session.user.role?.code === 'ADMIN';

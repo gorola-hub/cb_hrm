@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { findUserWithCredentialsByEmail } from '@/repository/auth.repository';
+import { isAccessAllowedFromIp } from '@/service/ipRestriction.service';
 
 export interface AuthenticatedUser {
   id: string;
@@ -36,6 +37,7 @@ export type AuthResult =
 export async function authenticateUser(credentials: {
   email?: string | null;
   password?: string | null;
+  clientIp?: string | null;
 }): Promise<AuthResult> {
   const email = credentials.email?.trim().toLowerCase();
   const password = credentials.password;
@@ -82,6 +84,20 @@ export async function authenticateUser(credentials: {
         message: 'Invalid email or password. Please verify your company credentials.',
       },
     };
+  }
+
+  // CRM-synced IP restriction check (FR-AUTH-004, TS-IP-002)
+  if (credentials.clientIp) {
+    const ipPermitted = await isAccessAllowedFromIp(user.id, credentials.clientIp);
+    if (!ipPermitted) {
+      return {
+        success: false,
+        error: {
+          code: 'AUTH_UNAUTHORIZED_IP',
+          message: 'Access denied: Your IP address is not authorized for company login.',
+        },
+      };
+    }
   }
 
   // Safe user profile without passwordHash

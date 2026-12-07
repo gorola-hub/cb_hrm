@@ -1,6 +1,7 @@
 import NextAuth from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { authenticateUser } from '@/service/auth.service';
+import { getClientIp } from '@/lib/ipUtils';
 import { RoleObject, DesignationObject } from '@/types/next-auth';
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
@@ -12,13 +13,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         if (!credentials?.email || !credentials?.password) {
           return null;
         }
+        const clientIp = req?.headers
+          ? getClientIp(req.headers as unknown as Headers)
+          : undefined;
         const result = await authenticateUser({
           email: credentials.email as string,
           password: credentials.password as string,
+          clientIp,
         });
 
         if (!result.success) {

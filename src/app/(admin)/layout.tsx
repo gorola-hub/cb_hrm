@@ -1,5 +1,8 @@
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
+import { getClientIp } from '@/lib/ipUtils';
+import { isAccessAllowedFromIp } from '@/service/ipRestriction.service';
 import { Navbar } from '@/components/layout/Navbar';
 import { SessionSyncProvider } from '@/components/providers/SessionSyncProvider';
 import { LenisProvider } from '@/components/providers/LenisProvider';
@@ -25,6 +28,12 @@ export default async function AdminLayout({
 
   if (session.user.role?.code !== 'ADMIN') {
     redirect('/dashboard');
+  }
+
+  const clientIp = getClientIp(await headers());
+  const ipPermitted = await isAccessAllowedFromIp(session.user.id, clientIp);
+  if (!ipPermitted) {
+    redirect(`/ip-blocked?ip=${encodeURIComponent(clientIp)}`);
   }
 
   const [pendingLeaveCount, pendingRegularizationCount] = await Promise.all([

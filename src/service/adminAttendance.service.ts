@@ -15,12 +15,14 @@ import {
   OPERATIONAL_ROLLOVER_CUTOFF_HOUR_IST,
   parseShiftStartInIST,
   sumBreakDurationSeconds,
+  validateBreakIntervals,
 } from '@/lib/dateUtils';
 import {
   findAssignedShiftForUserDate,
   findAttendanceForRegularizationById,
   findAttendanceForRegularizationByUserDate,
   findAuditLogsByAttendanceId,
+  findAuditLogsLedger,
   findLatestActiveOpenWorkDate,
   findOpenInProgressRecordsForStaleCheck,
   findRosterSnapshotForDate,
@@ -35,6 +37,10 @@ import {
   countPendingRegularizations,
   findAllRegularizations,
 } from '@/repository/regularization.repository';
+import {
+  countPendingBreakRegularizations,
+  findAllBreakRegularizations,
+} from '@/repository/breakRegularization.repository';
 import { ensureDefaultShiftAssignments } from '@/repository/shift.repository';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -350,8 +356,14 @@ export interface RegularizeAttendanceInput {
   firstPunchIn?: string | Date | null;
   lastPunchOut?: string | Date | null;
   totalBreakMinutesOverride?: number;
+  breaks?: Array<{
+    id?: string;
+    breakStart: string | Date;
+    breakEnd?: string | Date | null;
+  }>;
   status?: AttendanceStatus;
   reason: string;
+  source?: 'DIRECT_EDIT' | 'REQUEST_APPROVAL';
 }
 
 function parseDateInput(value?: string | Date | null): Date | null {
@@ -371,9 +383,15 @@ export async function prepareRegularizationTx(params: {
   firstPunchIn?: string | Date | null;
   lastPunchOut?: string | Date | null;
   totalBreakMinutesOverride?: number;
+  breaks?: Array<{
+    id?: string;
+    breakStart: string | Date;
+    breakEnd?: string | Date | null;
+  }>;
   status?: AttendanceStatus;
   adminId: string;
   reason: string;
+  source?: 'DIRECT_EDIT' | 'REQUEST_APPROVAL';
 }): Promise<
   | { success: true; txParams: RegularizeAttendanceTxParams }
   | { success: false; error: { code: string; message: string; status: number } }
@@ -448,23 +466,39 @@ export async function prepareRegularizationTx(params: {
     };
   }
 
-  const existingBreaksTotal = existing?.totalBreakMinutes ?? 0;
-  let openBreakEstimatedMinutes = 0;
-  if (existing && lastPunchOut) {
-    for (const brk of existing.breaks) {
-      if (!brk.breakEnd) {
-        openBreakEstimatedMinutes += Math.max(
-          0,
-          Math.round((lastPunchOut.getTime() - brk.breakStart.getTime()) / 60000)
-        );
+  let breaksReplacement: RegularizeAttendanceTxParams['breaksReplacement'] = undefined;
+  let totalBreakMinutes: number;
+
+  if (params.breaks !== undefined) {
+    const validated = validateBreakIntervals({
+      breaks: params.breaks,
+      windowStart: firstPunchIn,
+      windowEnd: lastPunchOut ?? new Date(),
+    });
+    if (!validated.success) {
+      return validated;
+    }
+    breaksReplacement = validated.intervals;
+    totalBreakMinutes = validated.totalBreakMinutes;
+  } else {
+    const existingBreaksTotal = existing?.totalBreakMinutes ?? 0;
+    let openBreakEstimatedMinutes = 0;
+    if (existing && lastPunchOut) {
+      for (const brk of existing.breaks) {
+        if (!brk.breakEnd) {
+          openBreakEstimatedMinutes += Math.max(
+            0,
+            Math.round((lastPunchOut.getTime() - brk.breakStart.getTime()) / 60000)
+          );
+        }
       }
     }
-  }
 
-  const totalBreakMinutes =
-    params.totalBreakMinutesOverride !== undefined
-      ? params.totalBreakMinutesOverride
-      : existingBreaksTotal + openBreakEstimatedMinutes;
+    totalBreakMinutes =
+      params.totalBreakMinutesOverride !== undefined
+        ? params.totalBreakMinutesOverride
+        : existingBreaksTotal + openBreakEstimatedMinutes;
+  }
 
   const grossMinutes = lastPunchOut
     ? Math.max(0, Math.round((lastPunchOut.getTime() - firstPunchIn.getTime()) / 60000))
@@ -534,9 +568,11 @@ export async function prepareRegularizationTx(params: {
       lateMinutes,
       status: finalStatus,
       adminId: params.adminId,
+      source: params.source ?? 'DIRECT_EDIT',
       previousValues,
       reason: params.reason,
       closeOpenBreaksAt: lastPunchOut,
+      breaksReplacement,
     },
   };
 }
@@ -621,9 +657,11 @@ export async function regularizeAttendance(adminId: string, input: RegularizeAtt
     firstPunchIn: input.firstPunchIn,
     lastPunchOut: input.lastPunchOut,
     totalBreakMinutesOverride: input.totalBreakMinutesOverride,
+    breaks: input.breaks,
     status: input.status,
     adminId,
     reason: trimmedReason,
+    source: input.source ?? 'DIRECT_EDIT',
   });
 
   if (!prepared.success) {
@@ -643,12 +681,46 @@ export async function regularizeAttendance(adminId: string, input: RegularizeAtt
  * Builds the Admin Dashboard snapshot (KPIs, Donut chart, On-Shift aliases, Break cards, and top-2 pending previews).
  */
 export async function getAdminDashboardSnapshot(filters: LiveRosterFilters = {}) {
-  const [rosterData, pendingLeavesAll, pendingRegsPreview, pendingRegCount] = await Promise.all([
+  const [
+    rosterData,
+    pendingLeavesAll,
+    pendingAttRegsPreview,
+    pendingBreakRegsPreview,
+    pendingRegCount,
+    pendingBreakRegCount,
+  ] = await Promise.all([
     getLiveRoster(filters),
     findAllLeaves('PENDING'),
     findAllRegularizations({ status: 'PENDING', limit: 2 }),
+    findAllBreakRegularizations({ status: 'PENDING', limit: 2 }),
     countPendingRegularizations(),
+    countPendingBreakRegularizations(),
   ]);
+
+  const pendingRegsPreview = [
+    ...pendingAttRegsPreview.map((item) => ({
+      ...item,
+      kind: 'ATTENDANCE' as const,
+      action: null as 'ADD' | 'EDIT' | 'DELETE' | null,
+      requestedBreakStart: null as Date | null,
+      requestedBreakEnd: null as Date | null,
+    })),
+    ...pendingBreakRegsPreview.map((item) => ({
+      id: item.id,
+      kind: 'BREAK' as const,
+      action: item.action,
+      workDate: item.attendanceRecord.workDate,
+      requestedPunchIn: null as Date | null,
+      requestedPunchOut: null as Date | null,
+      requestedBreakStart: item.requestedBreakStart,
+      requestedBreakEnd: item.requestedBreakEnd,
+      reason: item.reason,
+      createdAt: item.createdAt,
+      user: item.user,
+    })),
+  ]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 2);
 
   let presentCount = 0;
   let onLeaveCount = 0;
@@ -754,8 +826,19 @@ export async function getAdminDashboardSnapshot(filters: LiveRosterFilters = {})
     pendingLeavesPreview: pendingLeavesAll.slice(0, 2),
     pendingLeaveCount: pendingLeavesAll.length,
     pendingRegularizationsPreview: pendingRegsPreview,
-    pendingRegularizationCount: pendingRegCount,
+    pendingRegularizationCount: pendingRegCount + pendingBreakRegCount,
+    pendingBreakRegularizationCount: pendingBreakRegCount,
   };
+}
+
+export async function getAuditLogsLedger(filters?: {
+  employeeId?: string;
+  adminId?: string;
+  category?: string;
+  workDate?: string;
+  limit?: number;
+}) {
+  return findAuditLogsLedger(filters);
 }
 
 /**

@@ -14,10 +14,19 @@ import {
 } from '@/service/attendance.service';
 import { DayDetailModal, RegularizationRequestSummary } from './DayDetailModal';
 
+interface AdminTargetEmployee {
+  userId: string;
+  alias: string;
+  name?: string;
+  roleCode?: string;
+}
+
 interface AttendanceCalendarProps {
   refreshTrigger?: number;
   fetchUrl?: string;
   readOnly?: boolean;
+  compact?: boolean;
+  adminTargetEmployee?: AdminTargetEmployee;
   title?: string;
   subtitle?: string;
 }
@@ -26,6 +35,8 @@ export function AttendanceCalendar({
   refreshTrigger,
   fetchUrl = '/api/attendance/monthly',
   readOnly = false,
+  compact = false,
+  adminTargetEmployee,
   title = 'Attendance Calendar',
   subtitle = 'Shift records and work hours anchored to Indian Standard Time',
 }: AttendanceCalendarProps) {
@@ -46,19 +57,35 @@ export function AttendanceCalendar({
               .then((r) => (r.ok ? r.json() : null))
               .catch(() => null)
           : Promise.resolve(null);
+        const breakRequestsPromise = !readOnly
+          ? fetch('/api/break-regularizations', { cache: 'no-store' })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null);
 
-        const [attRes, regJson] = await Promise.all([
+        const [attRes, regJson, brkJson] = await Promise.all([
           fetch(`${fetchUrl}${separator}month=${ym}`, { cache: 'no-store' }),
           requestsPromise,
+          breakRequestsPromise,
         ]);
 
         const json = await attRes.json();
         if (json.success && json.data) {
           setCalendarData(json.data);
         }
+        const combined: RegularizationRequestSummary[] = [];
         if (regJson?.success && Array.isArray(regJson.requests)) {
-          setRegRequests(regJson.requests);
+          combined.push(...regJson.requests);
         }
+        if (brkJson?.success && Array.isArray(brkJson.requests)) {
+          combined.push(
+            ...brkJson.requests.map((b: RegularizationRequestSummary) => ({
+              ...b,
+              kind: 'BREAK' as const,
+            }))
+          );
+        }
+        setRegRequests(combined);
       } catch {
         // Graceful error handling
       } finally {
@@ -172,14 +199,18 @@ export function AttendanceCalendar({
     return null;
   }
 
-  const selectedDayReg = selectedDay
-    ? regRequests.find((r) => r.workDate === selectedDay.date) ?? null
-    : null;
-
   return (
-    <div className="bg-card border border-border rounded-2xl p-6 shadow-xl space-y-6 card-noise text-card-foreground">
+    <div
+      className={`bg-card border border-border rounded-2xl shadow-xl card-noise text-card-foreground ${
+        compact ? 'p-4 space-y-3.5' : 'p-6 space-y-6'
+      }`}
+    >
       {/* Month Navigation & Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
+      <div
+        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border ${
+          compact ? 'pb-3' : 'pb-4'
+        }`}
+      >
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-600/30 dark:bg-amber-400/15 dark:border-amber-400/30 flex items-center justify-center text-amber-700 dark:text-[#ffd700]">
             <CalendarIcon className="w-5 h-5" />
@@ -213,8 +244,12 @@ export function AttendanceCalendar({
 
       {/* KPI Summary Cards */}
       {calendarData?.summary && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-          <div className="bg-secondary border border-border rounded-xl p-3">
+        <div
+          className={`grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 ${
+            compact ? 'gap-2' : 'gap-3'
+          }`}
+        >
+          <div className={`bg-secondary border border-border rounded-xl ${compact ? 'p-2.5' : 'p-3'}`}>
             <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider font-serif">
               Present (P)
             </div>
@@ -306,7 +341,9 @@ export function AttendanceCalendar({
             {Array.from({ length: paddingDays }).map((_, idx) => (
               <div
                 key={`pad-${idx}`}
-                className="h-24 sm:h-28 bg-secondary/30 border border-border/40 rounded-xl opacity-30"
+                className={`${
+                  compact ? 'h-[72px]' : 'h-24 sm:h-28'
+                } bg-secondary/30 border border-border/40 rounded-xl opacity-30`}
               />
             ))}
 
@@ -314,20 +351,25 @@ export function AttendanceCalendar({
             {calendarData?.days.map((day) => {
               const badge = getBadgeConfig(day.status);
               const cellTimes = getCellPunchTimes(day);
-              const isClickable =
-                day.status !== 'LV' &&
-                day.status !== 'WO' &&
-                (!!day.firstPunchIn ||
-                  day.status === 'P' ||
-                  day.status === 'HD' ||
-                  day.status === 'A' ||
-                  day.status === 'ANOMALY_STALE');
+              const todayIST = getISTDateString();
+              const isClickable = adminTargetEmployee
+                ? day.date <= todayIST
+                : day.status !== 'LV' &&
+                  day.status !== 'WO' &&
+                  (!!day.firstPunchIn ||
+                    day.status === 'P' ||
+                    day.status === 'HD' ||
+                    day.status === 'A' ||
+                    day.status === 'IN_PROGRESS' ||
+                    day.status === 'ANOMALY_STALE');
 
               return (
                 <div
                   key={day.date}
                   onClick={() => isClickable && setSelectedDay(day)}
-                  className={`h-24 sm:h-28 p-2 rounded-xl border flex flex-col justify-between transition relative ${
+                  className={`${
+                    compact ? 'h-[72px] p-1.5' : 'h-24 sm:h-28 p-2'
+                  } rounded-xl border flex flex-col justify-between transition relative ${
                     isClickable
                       ? 'bg-secondary border-border hover:border-amber-400/60 hover:bg-muted cursor-pointer'
                       : day.isWeekend
@@ -386,9 +428,20 @@ export function AttendanceCalendar({
         <DayDetailModal
           day={selectedDay}
           readOnly={readOnly}
-          existingRequest={selectedDayReg}
+          adminTargetEmployee={adminTargetEmployee}
+          existingRequest={
+            regRequests.find((r) => r.workDate === selectedDay.date && r.kind !== 'BREAK') ??
+            null
+          }
+          existingBreakRequest={
+            regRequests.find((r) => r.workDate === selectedDay.date && r.kind === 'BREAK') ??
+            null
+          }
           onClose={() => setSelectedDay(null)}
-          onRegularizationSubmitted={() => fetchMonthData(yearMonth)}
+          onRegularizationSubmitted={() => {
+            setSelectedDay(null);
+            fetchMonthData(yearMonth);
+          }}
         />
       )}
     </div>

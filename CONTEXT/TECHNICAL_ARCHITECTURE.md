@@ -45,7 +45,8 @@ Capital Bridge operates two decoupled, specialized web applications powered by a
 | HRM-Owned Tables:                                                                      |
 |   hrm_shifts, hrm_employee_shifts, hrm_attendance_records, hrm_break_records,          |
 |   hrm_leave_types, hrm_leave_balances, hrm_leave_requests, hrm_holidays,               |
-|   hrm_attendance_audit_logs, hrm_regularization_requests                               |
+|   hrm_attendance_audit_logs, hrm_regularization_requests,                         |
+|   hrm_break_regularization_requests                                                    |
 +----------------------------------------------------------------------------------------+
 
 ### Why Standalone Repositories Instead of a Monorepo?
@@ -72,7 +73,8 @@ Both applications connect via their respective DATABASE_URL environment variable
 | roles | CRM | Referenced by role_permissions and users | Master roles (Admin, Broker, Accountant, Owner). |
 | designations | CRM | Referenced by users | Dynamic company designations. |
 | permissions | CRM | Referenced by role_permissions | Master catalog of granular system permissions. |
-| role_permissions | CRM | roleId -> roles.id, permissionCode -> permissions.code | Role-permission assignment matrix. |
+| role_permissions | CRM | roleId -> roles.id, permissionCode -> permissions.code | Role-permission assignment matrix (`settings:ip-restrictions` controls IP bypass). |
+| allowed_ips | CRM (HRM Read-Only) | createdByUserId -> users.id | Office IPv4/IPv6/CIDR whitelist enforced across both CRM and HRM. |
 | hrm_shifts | HRM | None | Master shift definitions (17:00, 17:30, 18:00, 18:30, 19:00, 19:30). |
 | hrm_employee_shifts | HRM | userId -> users.id, shiftId -> hrm_shifts.id | Assignment of an employee to a scheduled shift. |
 | hrm_attendance_records | HRM | userId -> users.id, shiftId -> hrm_shifts.id | Daily shift attendance, workDate, punches, net duration, status. |
@@ -80,7 +82,8 @@ Both applications connect via their respective DATABASE_URL environment variable
 | hrm_leave_requests | HRM | userId -> users.id, reviewedBy -> users.id | Employee leave applications, date ranges, and approval status. |
 | hrm_holidays | HRM | None | Company official public holidays. |
 | hrm_attendance_audit_logs | HRM | attendanceRecordId -> hrm_attendance_records.id, adminId -> users.id | Audit log for any admin edits/regularizations. |
-| hrm_regularization_requests | HRM | userId -> users.id, attendanceRecordId -> hrm_attendance_records.id, reviewedBy -> users.id | Employee-submitted regularization requests and admin approval queue. |
+| hrm_regularization_requests | HRM | userId -> users.id, attendanceRecordId -> hrm_attendance_records.id, reviewedBy -> users.id | Employee-submitted attendance regularization requests and admin approval queue. |
+| hrm_break_regularization_requests | HRM | userId -> users.id, attendanceRecordId -> hrm_attendance_records.id, breakRecordId -> hrm_break_records.id, reviewedBy -> users.id | Employee-submitted break regularization requests (`ADD` / `EDIT` / `DELETE`, including `IN_PROGRESS` shifts). |
 
 ---
 

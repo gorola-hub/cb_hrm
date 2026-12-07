@@ -10,6 +10,15 @@ const regularizeSchema = z.object({
   firstPunchIn: z.string().nullable().optional(),
   lastPunchOut: z.string().nullable().optional(),
   totalBreakMinutesOverride: z.number().int().min(0).optional(),
+  breaks: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        breakStart: z.string().min(1),
+        breakEnd: z.string().nullable().optional(),
+      })
+    )
+    .optional(),
   status: z.enum(['IN_PROGRESS', 'P', 'HD', 'A', 'WO', 'LV', 'ANOMALY_STALE']).optional(),
   reason: z.string().optional().default(''),
 });

@@ -53,6 +53,34 @@ describe('HRM Shared-Database Migration Isolation Guard (Phase 7.5)', () => {
     expect(result.violations).toEqual([]);
   });
 
+  it('allows BreakRegularizationAction enum, hrm_break_regularization_requests table, and hrm_attendance_audit_logs extensions', () => {
+    const breakRegSql = `
+      CREATE TYPE "BreakRegularizationAction" AS ENUM ('ADD', 'EDIT', 'DELETE');
+      ALTER TABLE "hrm_attendance_audit_logs"
+        ADD COLUMN "employeeId" TEXT,
+        ADD COLUMN "changedByRole" TEXT,
+        ADD COLUMN "category" TEXT NOT NULL DEFAULT 'ATTENDANCE',
+        ADD COLUMN "source" TEXT NOT NULL DEFAULT 'DIRECT_EDIT',
+        ADD COLUMN "fieldChanged" TEXT,
+        ADD COLUMN "oldValue" TEXT,
+        ADD COLUMN "newValue" TEXT;
+      CREATE TABLE "hrm_break_regularization_requests" (
+        "id" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "attendanceRecordId" TEXT NOT NULL,
+        "breakRecordId" TEXT,
+        "action" "BreakRegularizationAction" NOT NULL,
+        "status" "RegularizationStatus" NOT NULL DEFAULT 'PENDING',
+        CONSTRAINT "hrm_break_regularization_requests_pkey" PRIMARY KEY ("id")
+      );
+      ALTER TABLE "hrm_break_regularization_requests" ADD CONSTRAINT "hrm_break_regularization_requests_attendanceRecordId_fkey"
+        FOREIGN KEY ("attendanceRecordId") REFERENCES "hrm_attendance_records"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    `;
+    const result = validateHrmMigrationSql(breakRegSql, 'break_reg_hrm.sql');
+    expect(result.valid).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
   it('rejects DDL mutating CRM-owned tables or unknown non-hrm_* tables', () => {
     const forbiddenCases = [
       'ALTER TABLE "users" ADD COLUMN "leaveDays" INTEGER;',

@@ -37,6 +37,8 @@ export function LoginForm() {
       if (res?.error) {
         if (res.error === 'AUTH_ACCOUNT_INACTIVE') {
           setError('Your account is deactivated in the CRM. Please contact your administrator.');
+        } else if (res.error === 'AUTH_UNAUTHORIZED_IP') {
+          setError('Access denied: Your IP address is not authorized for company login.');
         } else {
           setError('Invalid email or password. Please verify your company credentials.');
         }
