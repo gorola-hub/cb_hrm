@@ -1,4 +1,4 @@
-import { EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
+import { ALLOWED_ATTENDANCE_ROLES, EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 
@@ -61,6 +61,33 @@ export async function requireLeaveApplicantUser() {
       response: errorResponse(
         'AUTH_FORBIDDEN',
         'Personal leave requests are disabled for this role.',
+        403
+      ),
+    };
+  }
+  return { user, response: null };
+}
+
+/**
+ * Ensures the signed-in user belongs to an attendance-eligible role (BROKER or ACCOUNTANT).
+ * ADMIN and OWNER are blocked at the API boundary with 403 ATT_ROLE_NOT_ELIGIBLE.
+ */
+export async function requireAttendanceParticipantUser() {
+  const { user, response } = await requireAuthenticatedUser();
+  if (response || !user) {
+    return { user: null, response };
+  }
+  const roleCode = user.role?.code?.toUpperCase() ?? '';
+  if (
+    !ALLOWED_ATTENDANCE_ROLES.includes(
+      roleCode as (typeof ALLOWED_ATTENDANCE_ROLES)[number]
+    )
+  ) {
+    return {
+      user: null,
+      response: errorResponse(
+        'ATT_ROLE_NOT_ELIGIBLE',
+        'Personal attendance tracking is disabled for this role.',
         403
       ),
     };

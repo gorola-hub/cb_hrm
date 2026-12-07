@@ -23,6 +23,7 @@ Both CB CRM and CB HRM connect to the **same PostgreSQL database instance** (`cb
 | * customers, carriers, shipments, ...      | * hrm_leave_requests                       |
 |                                            | * hrm_holidays                             |
 |                                            | * hrm_attendance_audit_logs                |
+|                                            | * hrm_regularization_requests              |
 +--------------------------------------------+--------------------------------------------+
 ```
 
@@ -40,13 +41,19 @@ Both CB CRM and CB HRM connect to the **same PostgreSQL database instance** (`cb
       │                                                                      │
       ├─── (1:N) ───> [ hrm_attendance_records ] <──────────── (N:1) ────────┘
       │                       │
-      │                       └─── (1:N) ───> [ hrm_break_records ]
+      │                       ├─── (1:N) ───> [ hrm_break_records ]
       │                       │
-      │                       └─── (1:N) ───> [ hrm_attendance_audit_logs ]
+      │                       ├─── (1:N) ───> [ hrm_attendance_audit_logs ]
+      │                       │
+      │                       └─── (1:N) ───> [ hrm_regularization_requests ] (Optional link)
       │
       ├─── (1:N) ───> [ hrm_leave_requests ] (Employee)
       │
-      └─── (1:N) ───> [ hrm_leave_requests ] (Reviewer / Admin)
+      ├─── (1:N) ───> [ hrm_leave_requests ] (Reviewer / Admin)
+      │
+      ├─── (1:N) ───> [ hrm_regularization_requests ] (Employee)
+      │
+      └─── (1:N) ───> [ hrm_regularization_requests ] (Reviewer / Admin)
 ```
 
 ---
@@ -71,7 +78,7 @@ The central identity and employee profile table managed solely by CRM.
 Master catalog of security roles.
 - `id` (String, Primary Key, CUID): Unique role identifier.
 - `name` (String, Unique): Display name (e.g., `"Admin"`, `"Broker"`, `"Accountant"`).
-- `code` (String, Unique): Normalized identifier (`"ADMIN"`, `"BROKER"`, `"ACCOUNTANT"`, `"DISPATCHER"`, `"OPERATIONS"`).
+- `code` (String, Unique): Normalized identifier (`"ADMIN"`, `"BROKER"`, `"ACCOUNTANT"`, `"OWNER"`).
 - `isSystem` (Boolean, Default: `false`): System protection flag.
 
 ### 3.3 `designations`
@@ -98,7 +105,7 @@ Master definitions of company shifts in Indian Standard Time (IST).
 | `code` | String | Unique | Dynamic shift code (`SHIFT_1700`–`SHIFT_1930` or custom Admin-defined codes) |
 | `displayName` | String | Non-null | User-facing shift label, e.g. `"19:00 - 03:30 IST"` |
 | `startTime` | String | Non-null | 24-hr scheduled start time in IST (`"19:00"`) |
-| `durationMins` | Integer | Non-null, Default: `510` | Standard shift window in minutes (8.5 hours) |
+| `durationMins` | Integer | Non-null, Default: `510` (seeded `540`) | Standard shift window in minutes (9.0 hours for seeded night shifts) |
 | `graceMinutes` | Integer | Non-null, Default: `15` | Minutes past start time before marked Late (`L`) |
 | `isActive` | Boolean | Non-null, Default: `true` | Whether this shift is currently available for assignment |
 | `createdAt` | DateTime | Default: `now()` | Record creation timestamp |
@@ -139,7 +146,7 @@ Core daily attendance record capturing punch events, hours worked, and status st
 | `netWorkMinutes` | Integer | Non-null, Default: `0` | `grossMinutes - totalBreakMinutes` |
 | `isLate` | Boolean | Non-null, Default: `false` | True if punched in $> 15$ mins after shift start |
 | `lateMinutes` | Integer | Non-null, Default: `0` | Minutes late beyond scheduled shift start |
-| `status` | Enum (`AttendanceStatus`)| Non-null, Default: `IN_PROGRESS` | `IN_PROGRESS`, `P` (Present), `HD` (Half Day), `A` (Absent), `WO` (Week Off), `LV` (Leave), `ANOMALY_STALE` (Stale >16h shift) |
+| `status` | Enum (`AttendanceStatus`)| Non-null, Default: `IN_PROGRESS` | `IN_PROGRESS`, `P` (Present), `HD` (Half Day), `A` (Absent), `WO` (Week Off), `LV` (Leave), `ANOMALY_STALE` (Stale > shift end + 3h, 12h fallback if unshifted) |
 | `isRegularized` | Boolean | Non-null, Default: `false` | True if edited manually by an Administrator |
 | `createdAt` | DateTime | Default: `now()` | Timestamp |
 | `updatedAt` | DateTime | Non-null, `@updatedAt` | Timestamp |
@@ -163,6 +170,28 @@ Tracks individual break intervals for an attendance shift. Enables unlimited bre
 | `updatedAt` | DateTime | Non-null, `@updatedAt` | Timestamp |
 
 - **Indexes:** `@@index([attendanceRecordId])`
+
+---
+
+### 4.8 `hrm_regularization_requests`
+Employee-submitted attendance regularization requests reviewed by Administrators on `/admin/regularizations`.
+
+| Column Name | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | String | Primary Key, `@default(cuid())` | Unique regularization request ID |
+| `userId` | String | Foreign Key $\rightarrow$ `users.id`, `onDelete: Cascade` | Applicant employee ID (`BROKER` / `ACCOUNTANT`) |
+| `attendanceRecordId` | String | Nullable, Foreign Key $\rightarrow$ `hrm_attendance_records.id`, `onDelete: SetNull` | Optional existing attendance record (null when requesting for an unpunched `A` day) |
+| `workDate` | String | Non-null | Target IST business date `"YYYY-MM-DD"` |
+| `requestedPunchIn` | DateTime | Non-null | Proposed UTC punch-in timestamp (entered in IST) |
+| `requestedPunchOut` | DateTime | Non-null | Proposed UTC punch-out timestamp (entered in IST) |
+| `reason` | String | Non-null | Mandatory employee explanation |
+| `status` | Enum (`RegularizationStatus`) | Non-null, Default: `PENDING` | `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED` |
+| `reviewedBy` | String | Nullable, Foreign Key $\rightarrow$ `users.id` | Administrator who approved or rejected the request |
+| `reviewedAt` | DateTime | Nullable | Review timestamp |
+| `adminNotes` | String | Nullable | Mandatory rejection explanation or optional approval note |
+| `createdAt` / `updatedAt` | DateTime | Audit timestamps | Submission and update timestamps |
+
+- **Indexes:** `@@index([userId, workDate, status])`, `@@index([status, createdAt])`
 
 ---
 
@@ -258,6 +287,28 @@ Immutable audit history recording all manual administrative edits and regulariza
 
 ---
 
+### 4.8 `hrm_regularization_requests`
+Employee-submitted attendance regularization requests reviewed by Administrators on `/admin/regularizations`.
+
+| Column Name | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | String | Primary Key, `@default(cuid())` | Unique regularization request ID |
+| `userId` | String | Foreign Key $\rightarrow$ `users.id`, `onDelete: Cascade` | Applicant employee ID (`BROKER` / `ACCOUNTANT`) |
+| `attendanceRecordId` | String | Nullable, Foreign Key $\rightarrow$ `hrm_attendance_records.id`, `onDelete: SetNull` | Optional existing attendance record (null when requesting for an unpunched `A` day) |
+| `workDate` | String | Non-null | Target IST business date `"YYYY-MM-DD"` |
+| `requestedPunchIn` | DateTime | Non-null | Proposed UTC punch-in timestamp (entered in IST) |
+| `requestedPunchOut` | DateTime | Non-null | Proposed UTC punch-out timestamp (entered in IST) |
+| `reason` | String | Non-null | Mandatory employee explanation |
+| `status` | Enum (`RegularizationStatus`) | Non-null, Default: `PENDING` | `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED` |
+| `reviewedBy` | String | Nullable, Foreign Key $\rightarrow$ `users.id` | Administrator who approved or rejected the request |
+| `reviewedAt` | DateTime | Nullable | Review timestamp |
+| `adminNotes` | String | Nullable | Mandatory rejection explanation or optional approval note |
+| `createdAt` / `updatedAt` | DateTime | Audit timestamps | Submission and update timestamps |
+
+- **Indexes:** `@@index([userId, workDate, status])`, `@@index([status, createdAt])`
+
+---
+
 ## 5. HRM Complete Prisma Schema (`cb_hrm/prisma/schema.prisma`)
 
 ```prisma
@@ -288,12 +339,14 @@ model User {
   designation   Designation? @relation(fields: [designationId], references: [id])
 
   // HRM Native Relations
-  employeeShifts      EmployeeShift[]
-  attendanceRecords   AttendanceRecord[]
-  leaveBalances       LeaveBalance[]
-  leaveRequests       LeaveRequest[]       @relation("EmployeeLeaves")
-  reviewedLeaves      LeaveRequest[]       @relation("ReviewedLeaves")
-  attendanceAuditLogs AttendanceAuditLog[] @relation("AdminAuditLogs")
+  employeeShifts          EmployeeShift[]
+  attendanceRecords       AttendanceRecord[]
+  leaveBalances           LeaveBalance[]
+  leaveRequests           LeaveRequest[]          @relation("EmployeeLeaves")
+  reviewedLeaves          LeaveRequest[]          @relation("ReviewedLeaves")
+  attendanceAuditLogs     AttendanceAuditLog[]    @relation("AdminAuditLogs")
+  regularizationRequests  RegularizationRequest[] @relation("EmployeeRegularizations")
+  reviewedRegularizations RegularizationRequest[] @relation("ReviewedRegularizations")
 
   @@map("users")
 }
@@ -361,6 +414,13 @@ enum LeaveStatus {
   CANCELLED
 }
 
+enum RegularizationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
 model Shift {
   id           String  @id @default(cuid())
   code         String  @unique
@@ -414,10 +474,11 @@ model AttendanceRecord {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  shift     Shift?               @relation(fields: [shiftId], references: [id])
-  breaks    BreakRecord[]
-  auditLogs AttendanceAuditLog[]
+  user                   User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shift                  Shift?                  @relation(fields: [shiftId], references: [id])
+  breaks                 BreakRecord[]
+  auditLogs              AttendanceAuditLog[]
+  regularizationRequests RegularizationRequest[]
 
   @@unique([userId, workDate])
   @@index([workDate, status])
@@ -534,6 +595,31 @@ model AttendanceAuditLog {
 
   @@index([attendanceRecordId])
   @@map("hrm_attendance_audit_logs")
+}
+
+model RegularizationRequest {
+  id                 String               @id @default(cuid())
+  userId             String
+  attendanceRecordId String?
+  workDate           String
+  requestedPunchIn   DateTime
+  requestedPunchOut  DateTime
+  reason             String
+  status             RegularizationStatus @default(PENDING)
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  adminNotes         String?
+
+  user             User              @relation("EmployeeRegularizations", fields: [userId], references: [id], onDelete: Cascade)
+  attendanceRecord AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+  reviewer         User?             @relation("ReviewedRegularizations", fields: [reviewedBy], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, workDate, status])
+  @@index([status, createdAt])
+  @@map("hrm_regularization_requests")
 }
 ```
 

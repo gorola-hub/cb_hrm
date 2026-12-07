@@ -1,22 +1,11 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireAttendanceParticipantUser } from '@/lib/apiHelpers';
 import { startBreak } from '@/service/break.service';
 
 export async function POST(req?: Request) {
   try {
-    const session = await auth();
-    if (!session?.user?.id) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: 'AUTH_UNAUTHORIZED',
-            message: 'You must be signed in to take a break.',
-          },
-        },
-        { status: 401 }
-      );
-    }
+    const { user, response } = await requireAttendanceParticipantUser();
+    if (response || !user) return response!;
 
     let breakTime: Date | undefined;
     if (req && process.env.NODE_ENV !== 'production') {
@@ -30,7 +19,7 @@ export async function POST(req?: Request) {
       }
     }
 
-    const result = await startBreak(session.user.id, breakTime);
+    const result = await startBreak(user.id, breakTime);
     if (!result.success) {
       const status = result.error.code === 'BRK_ALREADY_ON_BREAK' ? 409 : 400;
       return NextResponse.json(result, { status });

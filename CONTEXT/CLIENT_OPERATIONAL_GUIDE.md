@@ -146,13 +146,14 @@ All employee onboarding, role assignment, and access deactivation happens in ONE
 - If Net Time >= 7.5 hours -> Marked P (Present).
 - Shift is recorded under the start date (e.g. Oct 31), leaving the next day (Nov 1) clean and ready.
 
-### Step 8: Personal Attendance Calendar & Break Breakdown
+### Step 8: Personal Attendance Calendar, Timeline & Regularization Requests
 - Monthly Calendar Grid: Color-coded by status (P=Green, HD=Orange, A=Red, LV=Blue, WO=Grey, L=Late tag).
+- Each day cell displays the punch-in and punch-out IST times (`18:55 - 03:35`), `<firstPunchIn> - --:--` for `STALE`, and `--:--` for `A`.
 - Clicking any date opens a Day Detail Card showing:
-  - Exact punch-in & punch-out times
-  - Net hours worked
-  - Total Breaks Dropdown: e.g. "Total Breaks: 3 (50 mins total) [v]"
-  - Expanding the dropdown reveals every individual break with start/end times and durations.
+  - Exact punch-in & punch-out times and net hours worked
+  - Visual Shift Timeline Bar (working intervals in green/blue, breaks in red, hover tooltips for duration)
+  - Itemized Break Audit Trail (every individual break with start/end times and durations)
+  - For past/current `STALE`, `A`, `HD`, or `P` days, employees (`BROKER`, `ACCOUNTANT`) can click **[Request Regularization]** to propose punch-in/out times with a mandatory reason.
 
 ---
 
@@ -188,34 +189,32 @@ All employee onboarding, role assignment, and access deactivation happens in ONE
                                                     +-----------------------------+
 
 
-### Step 1: Live Command Center (/admin/attendance)
-- Real-time KPI metric cards:
-  - On Shift Now
-  - On Break
-  - Late Today (L)
-  - On Approved Leave (LV)
-  - Offline / Unpunched
+### Step 1: Admin Dashboard (`/dashboard` for `ADMIN`)
+- Administrators never punch in or store personal attendance; `/dashboard` presents an executive real-time view (defaulting to `BROKER`, with `ACCOUNTANT` selectable):
+  - **6 KPI Cards:** On Shift Now, On Break, Late Today, On Leave, Stale Anomalies, and **Absent**.
+  - **Attendance Donut Chart:** Center displays total active employees; slices show Present (`WORKING` + `ON_BREAK` + `P` + `HD`), On Leave (`LV`), and Absent (`OFFLINE` + `A` + `ANOMALY_STALE`).
+  - **On Shift Card:** Aliases of everyone who punched in today.
+  - **Currently on Breaks Card:** Aliases and live break duration counters.
+  - **Total Breaks of the Day Card:** Alias, total break count, and combined break duration.
+  - **Pending Request Previews:** Latest 2 Pending Leave Requests and latest 2 Pending Regularization Requests with **View All** links.
 
-### Step 2: Master Tabular Roster
-- Comprehensive table listing all employees for any chosen date.
-- Columns: Employee Name, Shift, Punch In, Punch Out, Net Work, Total Breaks, Status, Action.
-- Expanding the break pill shows the full timeline of breaks for that employee inline.
+### Step 2: Live Attendance Timeline & Employee Calendars (`/admin/attendance`)
+- Automatically stays on the active night-shift operational date after 12:00 AM IST until afternoon rollover.
+- Displays a per-employee **Timeline Roster Table** (Alias, Status, proportional Work/Break Timeline Bar with hover durations, Total Work Time, Total Breaks, Total Break Time).
+- Clicking any employee opens their monthly Attendance Calendar modal; each row also keeps **[Regularize]** and **[Audit]** controls.
 
-### Step 3: Admin Attendance Edit & Regularization
-- If an employee forgot to punch in/out or had a tech issue:
-- Admin clicks [Edit] on any record.
-- Can adjust times, breaks, or status.
-- Mandatory reason must be provided (e.g., "Home power outage verified").
-- Automatically saved with full audit trail.
+### Step 3: Regularization Requests & Notification Bell (`/admin/regularizations`)
+- Notification badge in the header alerts Admin to employee-submitted regularization requests.
+- Admin reviews proposed punch times and reasons, then clicks **[Approve]** (updating attendance and writing an immutable Audit Log) or **[Reject]** (with mandatory admin notes).
 
-### Step 4: Notification Bell & Leave Approvals (/admin/leaves)
+### Step 4: Notification Bell & Leave Approvals (`/admin/leaves`)
 - Notification Bell in header alerts Admin to new leave requests.
 - Admin reviews reason and clicks [Approve] or [Reject].
 - Upon Approval: System AUTOMATICALLY marks those dates as [LV - On Leave] on the employee's attendance record so they are not flagged absent.
 
-### Step 5: Shift Master (/admin/shifts)
-- Manage shifts (17:00, 17:30, 18:00, 18:30, 19:00, 19:30).
-- Assign employees to shifts.
+### Step 5: Shift Master (`/admin/shifts`)
+- Manage shifts (17:00, 17:30, 18:00, 18:30, 19:00, 19:30, 9-hour standard windows).
+- Assign `BROKER` and `ACCOUNTANT` employees to shifts (`ADMIN` and `OWNER` excluded).
 
 ---
 

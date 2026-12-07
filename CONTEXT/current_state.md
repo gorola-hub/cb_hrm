@@ -23,6 +23,7 @@ All phase execution adheres to the **TDD Phase Format** specified in [TDD_INSTRU
 | **Phase 9** | Shift Master & Employee Shift Assignment | **[x] COMPLETED** | `src/repository/shift.repository.ts`, `src/service/shift.service.ts`, `src/app/api/admin/shifts/`, `src/app/api/admin/shift-assignments/`, `src/components/admin/ShiftMasterManager.tsx`, `src/components/admin/ShiftAssignmentModal.tsx`, `src/app/(admin)/admin/shifts/page.tsx` |
 | **Phase 9.5** | Monthly Paid Leave Accrual, 3-Month Probation Cutoff, Admin Carry-Forward Edit & Cross-Repo Docs | **[x] COMPLETED** | `prisma/schema.prisma`, `prisma/seed.ts`, `src/lib/dateUtils.ts`, `src/service/leaveBalance.service.ts`, `src/service/leave.service.ts`, `src/components/leaves/` |
 | **Phase 10** | Production Deployment (Railway) & CI/CD Pipeline | **[x] COMPLETED** | `.github/workflows/deploy-railway.yml`, `scripts/bootstrap-ci-crm-tables.mjs`, `README.md`, `CONTEXT/deployment_guide.md`, `src/app/api/health/route.ts`, `src/app/api/auth/slo/route.ts` |
+| **Phase 11** | Admin Analytics Dashboard, Attendance Timeline, Dynamic Stale (`shiftEnd + 3h`), Operational Rollover & Regularization Requests | **[ ] PENDING** | `prisma/schema.prisma`, `prisma/migrations/`, `scripts/verify-hrm-migrations.mjs`, `src/lib/`, `src/repository/`, `src/service/`, `src/app/api/`, `src/components/admin/`, `src/components/attendance/`, `src/components/layout/Navbar.tsx`, `src/app/(portal)/dashboard/page.tsx`, `src/app/(admin)/admin/regularizations/page.tsx` |
 
 ---
 
@@ -1032,5 +1033,125 @@ Developer pushes to `main` $\rightarrow$ GitHub Actions spins up clean PostgreSQ
    - Implemented runtime fallback for unassigned employees in `getUserActiveShift` (`src/repository/attendance.repository.ts`), `getTodayShiftState` (`src/service/attendance.service.ts` returning `assignedShift`), `getLiveRoster` (`src/service/adminAttendance.service.ts`), and `findAssignedShiftForUserDate` (`src/repository/adminAttendance.repository.ts`).
    - Added `ensureDefaultShiftAssignments(userIds?)` (`src/repository/shift.repository.ts`) using a transaction-level PostgreSQL advisory lock (`pg_advisory_xact_lock(7831042)`) to auto-insert real `SHIFT_1830` rows in `hrm_employee_shifts` for active users with zero assignment rows — wired into `listShifts`, `listEmployeeShiftAssignments`, `getShiftManagementSnapshot` (`src/service/shift.service.ts`), `getUserActiveShift`, `getLiveRoster`, and production-safe `prisma/seed.ts` backfill so Master Shift Catalog `Active Employees` counts and Shift Assignments tables reflect all default employees (including newly created CRM users) without duplicates.
    - Verified after final edits: `npm run lint`, `npm run typecheck`, `npm run db:verify-migrations`, `npm run test:run` (`32` test files / `162` tests passed, including new assertions in `attendance.test.ts`, `adminAttendance.test.ts`, and `shift.test.ts`), `npm run build`, and `npm run db:seed`.
+
+---
+
+## 14. Phase 11: Admin Analytics Dashboard, Attendance Timeline, Dynamic Stale (`shiftEnd + 3h`), Operational Rollover & Regularization Requests (Full TDD Format) — ✅ COMPLETED (Dec 7, 2026)
+
+#### Root Cause
+1. **Admin Role Isolation & Analytics Dashboard:** `ADMIN` users do not store personal attendance or shifts, yet `/dashboard` renders `PunchCard` + `AttendanceCalendar`, `/api/attendance/*` does not block `ADMIN`, `ADMIN` is included in `DEFAULT_SHIFT_ELIGIBLE_ROLES`, and unused roles (`DISPATCHER`, `OPERATIONS`) are not filtered out of `BROKER`/`ACCOUNTANT` scoping (`Decision 13`). Admins need a dedicated executive `/dashboard` featuring the 6 KPI cards (with `Offline` renamed to `Absent`), an Attendance Donut Chart (center = total active employees; slices = Present [`WORKING + ON_BREAK + P + HD`], On Leave [`LV`], Absent [`OFFLINE + A + ANOMALY_STALE`]), an *On Shift* alias card, a *Currently on Breaks* live-timer card, a *Total Breaks of the Day* 3-column summary card, and latest-2 preview cards for Pending Leave & Regularization requests.
+2. **Restructured `/admin/attendance` & Calendar Enhancements:** Moving the KPI cards to `/dashboard` allows `/admin/attendance` to become a dedicated **Timeline Roster Table** (Alias, Status, proportional Work/Break Timeline with hover tooltips, live/final totals, `Regularize`, `Audit`, and clickable Employee Monthly Calendar modal). `AttendanceCalendar` day cells also need IST punch-in/out timestamps (`<in> - --:--` for `STALE`, `--:--` for `A`), and `DayDetailModal` needs the shared `<ShiftTimelineBar />`.
+3. **Dynamic Stale (`shiftEnd + 3h`) & Post-Midnight Operational Rollover (`Decision 14`):** Fixed 16-hour stale detection delays anomaly flagging for 9-hour night shifts (should be `shiftEnd + 3h`, e.g., `07:00 IST` for `19:00–04:00`), and `getISTDateString()` resets `"Today"` at `00:00 IST` while night shifts are still running.
+4. **Employee Regularization Request Workflow (`Decision 15`):** Employees need to submit regularization requests from calendar `DayDetailModal` (`hrm_regularization_requests`) for `ANOMALY_STALE`, `A`, `HD`, or `P` days, routed to a dedicated `/admin/regularizations` page with a live pending count badge in `Navbar` while keeping direct `[Regularize]` on `/admin/attendance`.
+
+#### Target Files
+- `prisma/schema.prisma`, `prisma/migrations/<timestamp>_add_regularization_requests/migration.sql`, `scripts/verify-hrm-migrations.mjs`, `src/tests/verifyMigrations.test.ts` — HRM-only `RegularizationRequest` (`hrm_regularization_requests`) + `RegularizationStatus` migration and isolation guard update
+- `src/lib/constants.ts`, `src/lib/apiHelpers.ts`, `src/lib/dateUtils.ts` — Role allowlist/exclusion constants (`BROKER`, `ACCOUNTANT`, `ADMIN` shift exclusion), `requireAttendanceParticipantUser()`, dynamic stale cutoff helper, and `resolveOperationalWorkDate()`
+- `src/repository/shift.repository.ts`, `src/repository/attendance.repository.ts`, `src/repository/adminAttendance.repository.ts`, `prisma/seed.ts` — Shift/role scoping (`BROKER` auto-default, `ACCOUNTANT` manual, `ADMIN`/`OWNER` excluded), running-shift operational date queries, and per-shift stale checks
+- `src/repository/regularization.repository.ts` & `src/service/regularization.service.ts` — Employee regularization submission/cancellation and transactional Admin approval/rejection (writing `hrm_attendance_records` + `hrm_attendance_audit_logs`)
+- `src/service/attendance.service.ts`, `src/service/adminAttendance.service.ts`, `src/service/break.service.ts` — Dynamic `shiftEnd + 3h` stale resolution, operational date resolution, Donut/Dashboard aggregations, and live active work/break totals
+- `src/app/api/attendance/*/route.ts` — Enforce `requireAttendanceParticipantUser()` (`403 ATT_ROLE_NOT_ELIGIBLE` for `ADMIN`/`OWNER`)
+- `src/app/api/regularizations/route.ts`, `src/app/api/regularizations/[id]/cancel/route.ts` — Employee regularization endpoints
+- `src/app/api/admin/regularizations/route.ts`, `src/app/api/admin/regularizations/[id]/approve/route.ts`, `src/app/api/admin/regularizations/[id]/reject/route.ts` — Admin regularization queue endpoints
+- `src/app/api/admin/attendance/route.ts`, `src/app/api/admin/attendance/employee/[userId]/monthly/route.ts` — Operational date resolution (`date` optional) & Admin employee monthly calendar endpoint
+- `src/components/attendance/ShiftTimelineBar.tsx`, `src/components/attendance/AttendanceCalendar.tsx`, `src/components/attendance/DayDetailModal.tsx` — Shared timeline bar, cell punch times, timeline in modal, and employee regularization request form
+- `src/components/admin/AdminDashboard.tsx`, `src/components/admin/AttendanceDonutChart.tsx`, `src/components/admin/LiveRosterTable.tsx`, `src/components/admin/EmployeeCalendarModal.tsx`, `src/components/admin/AdminRegularizationTable.tsx` — Admin Dashboard, Timeline Roster Table, Employee Calendar modal, and Admin Regularizations queue
+- `src/components/layout/Navbar.tsx`, `src/app/(portal)/layout.tsx`, `src/app/(admin)/layout.tsx`, `src/app/(portal)/dashboard/page.tsx`, `src/app/(admin)/admin/regularizations/page.tsx` — Role-switched `/dashboard`, `Regularizations` nav tab + live pending badge
+- Test files: `src/tests/verifyMigrations.test.ts`, `src/tests/roleIsolationAndShifts.test.ts`, `src/tests/dynamicStaleAndRollover.test.ts`, `src/tests/regularization.test.ts`, `src/tests/regularizationRoute.test.ts`, `src/tests/adminDashboardUi.test.tsx`, `src/tests/adminAttendanceUi.test.tsx`, `src/tests/attendanceCalendarUi.test.tsx`, `src/tests/regularizationUi.test.tsx`
+
+---
+
+### Phase 11 Checklist
+
+#### Step 11.1: HRM-Only Migration (`hrm_regularization_requests`) & Migration Guard Update (RED → GREEN)
+- [x] **RED Test (`src/tests/verifyMigrations.test.ts`):**
+  - Assert `CREATE TYPE "RegularizationStatus"` and `CREATE TABLE "hrm_regularization_requests"` pass `validateHrmMigrationSql()`, while any CRM table mutation still fails.
+  - Run `npm run test:run src/tests/verifyMigrations.test.ts` → **CONFIRM RED**.
+- [x] **GREEN Implementation:**
+  - Add `'regularizationstatus'` to `HRM_OWNED_ENUMS` in `scripts/verify-hrm-migrations.mjs`.
+  - Add `RegularizationStatus` enum (`PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`) and `RegularizationRequest` (`hrm_regularization_requests`) model (with relations on `User` and `AttendanceRecord`) to `prisma/schema.prisma`.
+  - Author single HRM-only migration `prisma/migrations/<timestamp>_add_regularization_requests/migration.sql` (`CREATE TYPE "RegularizationStatus"`, `CREATE TABLE "hrm_regularization_requests"`, indexes, and FKs to `users` and `hrm_attendance_records`).
+  - Run `npm run db:verify-migrations`, deploy via `npm run db:migrate`, and run `npm run db:generate`.
+  - Re-run `npm run test:run src/tests/verifyMigrations.test.ts` → **CONFIRM GREEN**.
+
+#### Step 11.2: Role Scoping (`BROKER` / `ACCOUNTANT` Only), `ADMIN` Shift Exclusion & Personal Attendance Guard (RED → GREEN)
+- [x] **RED Test (`src/tests/roleIsolationAndShifts.test.ts`, `src/tests/attendanceRoute.test.ts`, `src/tests/monthlyAttendanceRoute.test.ts`):**
+  - Assert `TS-ROLE-001`: `ADMIN` and `OWNER` calling `/api/attendance/today`, `punch-in`, `punch-out`, `break/start`, `break/end`, and `monthly` receive `403 ATT_ROLE_NOT_ELIGIBLE`, while `BROKER` and `ACCOUNTANT` succeed.
+  - Assert `TS-ROLE-002`: `ensureDefaultShiftAssignments()` assigns `SHIFT_1830` only to unassigned `BROKER` users (NOT `ACCOUNTANT`, `ADMIN`, or `OWNER`) and deletes any existing `ADMIN`/`OWNER` rows in `hrm_employee_shifts`.
+  - Assert `TS-ROLE-003`: `getLiveRoster()` `filtersMeta.roles` contains only `BROKER` and `ACCOUNTANT` (`BROKER` default), and rejects `DISPATCHER`/`OPERATIONS`/`ADMIN`/`OWNER` with `DisallowedRosterRoleError` (`400`).
+  - Run `npm run test:run src/tests/roleIsolationAndShifts.test.ts` → **CONFIRM RED**.
+- [x] **GREEN Implementation:**
+  - In `src/lib/constants.ts`: define `ALLOWED_ATTENDANCE_ROLES = ['BROKER', 'ACCOUNTANT']`, `EXCLUDED_ATTENDANCE_ROLES = ['ADMIN', 'OWNER']`, `DEFAULT_SHIFT_ELIGIBLE_ROLES = ['BROKER']`, and `EXCLUDED_SHIFT_ASSIGNMENT_ROLES = ['ADMIN', 'OWNER']`.
+  - In `src/lib/apiHelpers.ts`: implement `requireAttendanceParticipantUser()` returning `403 ATT_ROLE_NOT_ELIGIBLE` when `role.code` is not an eligible attendance role (`ADMIN`/`OWNER`).
+  - Wire `requireAttendanceParticipantUser()` into `src/app/api/attendance/{today,punch-in,punch-out,break/start,break/end,monthly}/route.ts`.
+  - Update `src/repository/adminAttendance.repository.ts`, `src/service/adminAttendance.service.ts`, and `src/app/api/admin/attendance/route.ts` to filter active users/roles strictly to `ALLOWED_ATTENDANCE_ROLES`.
+  - Re-run `npm run test:run src/tests/roleIsolationAndShifts.test.ts src/tests/attendanceRoute.test.ts src/tests/monthlyAttendanceRoute.test.ts src/tests/shift.test.ts` → **CONFIRM GREEN**.
+
+#### Step 11.3: Dynamic Stale Cutoff (`shiftEnd + 3h`) & Post-Midnight Operational Date Rollover (RED → GREEN)
+- [x] **RED Test (`src/tests/dynamicStaleAndRollover.test.ts`):**
+  - Assert `TS-STALE-002`: `SHIFT_1900` (`19:00`, `durationMins = 540`) punched in at `19:00` stays `IN_PROGRESS` at `06:59 IST` and marks `ANOMALY_STALE` at `07:01 IST`; early arrival at `17:30 IST` remains `IN_PROGRESS` at `06:00 IST` (marking `ANOMALY_STALE` only after `07:00 IST`); custom 10h shift with open break marks `ANOMALY_STALE` at `shiftEnd + 3h`; unshifted record (`shiftId = null`) falls back to `firstPunchIn + 12h`.
+  - Assert `TS-DATE-002`: At `01:30 IST` on `2026-12-08` (Saturday) with active `IN_PROGRESS` shifts on `2026-12-07`, `getLiveRoster({})` resolves `workDate = "2026-12-07"` and `isWeekend = false`; at `06:00 IST` with 0 open shifts and 0 Dec 8 records, resolves `"2026-12-07"`; at `12:05 IST` (or once Dec 8 has a punch), resolves `"2026-12-08"`; explicit `date: "2026-12-08"` always overrides.
+  - Run `npm run test:run src/tests/dynamicStaleAndRollover.test.ts` → **CONFIRM RED**.
+- [x] **GREEN Implementation:**
+  - In `src/lib/dateUtils.ts`: add `STALE_AFTER_SHIFT_END_MINS = 180`, `UNSHIFTED_STALE_FALLBACK_MS = 12 * 60 * 60 * 1000`, `OPERATIONAL_ROLLOVER_CUTOFF_HOUR_IST = 12`, `getPreviousISTDateString()`, and `computeShiftStaleDeadlineUtc(workDate, firstPunchIn, shift)`.
+  - Update `resolveOrCloseStaleActiveAttendance` (`src/service/attendance.service.ts`) and `markStaleShifts` (`src/service/adminAttendance.service.ts` + `src/repository/adminAttendance.repository.ts`) to evaluate per-record `computeShiftStaleDeadlineUtc(...) < referenceTime`.
+  - Implement `resolveOperationalWorkDate(referenceTime)` in `src/service/adminAttendance.service.ts` + helper queries in `src/repository/adminAttendance.repository.ts` (`hasAttendanceRecordsForDate`, `findLatestActiveOpenWorkDate`), and update `GET /api/admin/attendance` (`src/app/api/admin/attendance/route.ts`) so omitting `?date=` uses `resolveOperationalWorkDate()`.
+  - Update existing stale tests (`src/tests/staleShiftAutoDetection.test.ts`, `src/tests/adminAttendance.test.ts`) to align with `Decision 14` (`shiftEnd + 3h` / `12h` fallback).
+  - Re-run `npm run test:run src/tests/dynamicStaleAndRollover.test.ts src/tests/staleShiftAutoDetection.test.ts src/tests/adminAttendance.test.ts` → **CONFIRM GREEN**.
+
+#### Step 11.4: Employee Regularization Requests & Admin Regularization Queue Service + APIs (RED → GREEN)
+- [x] **RED Test (`src/tests/regularization.test.ts`, `src/tests/regularizationRoute.test.ts`):**
+  - Assert `TS-REQ-REG-001` through `TS-REQ-REG-004`:
+    - `submitRegularizationRequest` validates `REG_EMPTY_REASON`, `REG_INVALID_TIME_RANGE`, `REG_FUTURE_DATE_FORBIDDEN`, `REG_DUPLICATE_PENDING` (`409`), allows re-submission after `REJECTED`/`CANCELLED`, and supports both `ANOMALY_STALE` (existing record) and `A` (`attendanceRecordId = null`).
+    - `cancelRegularizationRequest` enforces ownership (`403 REG_FORBIDDEN`) and `PENDING` status (`400 REG_INVALID_STATE`).
+    - `approveRegularizationRequest` executes inside `prisma.$transaction` (supports optional Admin punch override, closes open breaks, updates/creates `hrm_attendance_records` with `isRegularized = true`, writes immutable `hrm_attendance_audit_logs`, sets `APPROVED`).
+    - `rejectRegularizationRequest` enforces non-empty `adminNotes` (`400 REG_EMPTY_REASON`) without modifying attendance.
+    - Route auth: `/api/regularizations*` rejects `ADMIN`/`OWNER` (`403 ATT_ROLE_NOT_ELIGIBLE`); `/api/admin/regularizations*` rejects `BROKER`/`ACCOUNTANT` (`403 AUTH_FORBIDDEN`); `/api/admin/attendance/employee/[userId]/monthly` allows `ADMIN` (`200`), rejects `BROKER` (`403`), and rejects `ADMIN`/`OWNER` targets (`403 ATT_ROLE_NOT_ELIGIBLE`).
+  - Run `npm run test:run src/tests/regularization.test.ts src/tests/regularizationRoute.test.ts` → **CONFIRM RED**.
+- [x] **GREEN Implementation:**
+  - Implement `src/repository/regularization.repository.ts` and `src/service/regularization.service.ts` (reusing timestamp/status evaluation helpers cleanly without duplicating `adminAttendance.service.ts` logic).
+  - Implement routes:
+    - `GET / POST /api/regularizations` (`src/app/api/regularizations/route.ts`)
+    - `POST /api/regularizations/[id]/cancel` (`src/app/api/regularizations/[id]/cancel/route.ts`)
+    - `GET /api/admin/regularizations` (`src/app/api/admin/regularizations/route.ts`, returning requests + `pendingCount`)
+    - `POST /api/admin/regularizations/[id]/approve` (`src/app/api/admin/regularizations/[id]/approve/route.ts`)
+    - `POST /api/admin/regularizations/[id]/reject` (`src/app/api/admin/regularizations/[id]/reject/route.ts`)
+    - `GET /api/admin/attendance/employee/[userId]/monthly` (`src/app/api/admin/attendance/employee/[userId]/monthly/route.ts`)
+  - Extend `getLiveRoster` / Admin Dashboard snapshot in `src/service/adminAttendance.service.ts` to expose `donut` counts (`present`, `onLeave`, `absent`, `totalActive`), `onShiftAliases`, `onBreakList`, `totalBreaksSummary`, and latest 2 pending leave + regularization previews (`GET /api/admin/dashboard` or `includeDashboard=1`).
+  - Re-run `npm run test:run src/tests/regularization.test.ts src/tests/regularizationRoute.test.ts src/tests/adminAttendanceRoute.test.ts` → **CONFIRM GREEN**.
+
+#### Step 11.5: Shared `<ShiftTimelineBar />`, Calendar Cell Punch Times & `DayDetailModal` Regularization Request UI (RED → GREEN)
+- [x] **RED Test (`src/tests/attendanceCalendarUi.test.tsx`):**
+  - Assert `TS-ATT-CAL-001`: Calendar cells display `HH:mm - HH:mm` for completed shifts, `<firstPunchIn> - --:--` for `ANOMALY_STALE`, `--:--` for `A`, and clean cells for `WO`/`LV`/future dates; initial month defaults to IST month.
+  - Assert `DayDetailModal` renders `<ShiftTimelineBar />` with proportional green/blue work segments and red break segments + hover duration tooltips, and shows the **Request Regularization** form for `BROKER`/`ACCOUNTANT` (submitting to `POST /api/regularizations`) while hiding it in Admin read-only calendar inspection mode.
+  - Run `npm run test:run src/tests/attendanceCalendarUi.test.tsx` → **CONFIRM RED**.
+- [x] **GREEN Implementation:**
+  - Create `src/components/attendance/ShiftTimelineBar.tsx` (reusable proportional work/break segment builder + hover tooltips + IST endpoint labels).
+  - Update `src/components/attendance/AttendanceCalendar.tsx` (accept optional `fetchUrl` / `readOnly` props for Admin reuse, render punch-in/out cell footer per `TS-ATT-CAL-001`, make `ANOMALY_STALE` clickable, use IST default month).
+  - Update `src/components/attendance/DayDetailModal.tsx` (embed `<ShiftTimelineBar />`, embed employee Regularization Request form + existing request status badge when not `readOnly`).
+  - Re-run `npm run test:run src/tests/attendanceCalendarUi.test.tsx` → **CONFIRM GREEN**.
+
+#### Step 11.6: Admin Dashboard, Restructured Timeline Roster & `/admin/regularizations` Page (RED → GREEN)
+- [x] **RED Test (`src/tests/adminDashboardUi.test.tsx`, `src/tests/adminAttendanceUi.test.tsx`, `src/tests/regularizationUi.test.tsx`):**
+  - Assert `TS-ADM-DASH-001`: `<AdminDashboard />` renders the 6 KPI cards (with `Absent`), SVG `<AttendanceDonutChart />` (`totalEmployees` center, Present/Absent/On Leave slices), *On Shift* aliases card (all punched-in employees), *Currently on Breaks* live-duration card, *Total Breaks of the Day* 3-column summary, and *Pending Leave Requests* / *Pending Regularization Requests* cards (max 2 items + `View All` links to `/admin/leaves` and `/admin/regularizations`).
+  - Assert `TS-ADM-TL-001` & `TS-ADM-TL-002`: `<LiveRosterTable />` omits KPI cards, defaults to server-resolved operational `workDate`, renders the Timeline Roster Table (Alias, Status, `<ShiftTimelineBar />`, live/final Work Time, Total Breaks, Total Break Time, `Regularize`, `Audit`), and opens `<EmployeeCalendarModal />` on employee click.
+  - Assert `Navbar` renders `Regularizations` (`/admin/regularizations`) with live pending count badge for `ADMIN` and hides it for `BROKER`/`ACCOUNTANT`; `<AdminRegularizationTable />` filters (`PENDING`/`APPROVED`/`REJECTED`/`ALL`), approves (with optional time adjustment), and rejects (requiring `adminNotes`).
+  - Run `npm run test:run src/tests/adminDashboardUi.test.tsx src/tests/adminAttendanceUi.test.tsx src/tests/regularizationUi.test.tsx` → **CONFIRM RED**.
+- [x] **GREEN Implementation:**
+  - Create `src/components/admin/AttendanceDonutChart.tsx` & `src/components/admin/AdminDashboard.tsx` (role-scoped `BROKER` default + `ACCOUNTANT` toggle, 1s break timer, auto-refresh).
+  - Update `src/app/(portal)/dashboard/page.tsx` to render `<AdminDashboard />` for `ADMIN` and `<EmployeeDashboard />` for `BROKER`/`ACCOUNTANT`.
+  - Refactor `src/components/admin/LiveRosterTable.tsx` (remove KPI cards, sync initial `workDate` from server response, render Timeline table + live elapsed work/break totals + `EmployeeCalendarModal`, retain `Regularize` + `Audit`).
+  - Create `src/components/admin/EmployeeCalendarModal.tsx`, `src/components/admin/AdminRegularizationTable.tsx`, and `src/app/(admin)/admin/regularizations/page.tsx`.
+  - Update `src/components/layout/Navbar.tsx`, `src/app/(portal)/layout.tsx`, and `src/app/(admin)/layout.tsx` to pass & live-poll `pendingRegularizationCount` (`hrm:regularizations-updated` event + `Regularizations` nav link).
+  - Re-run `npm run test:run src/tests/adminDashboardUi.test.tsx src/tests/adminAttendanceUi.test.tsx src/tests/regularizationUi.test.tsx` → **CONFIRM GREEN**.
+
+#### Step 11.7: Full Regression & Quality Verification
+- [x] Run `npm run ci:quality` (`npm run db:verify-migrations && npm run typecheck && npm run lint && npm run test:run && npm run build`) — 100% pass with zero errors or warnings.
+
+#### Phase 11 Verification Chain
+1. `ADMIN` logs in → `/dashboard` renders Admin Dashboard (6 KPIs with `Absent`, Donut Chart with total active employees, On Shift aliases, Currently on Breaks live timer, Total Breaks 3-column summary, and max-2 Pending Leave/Regularization preview cards) while any call to `/api/attendance/*` as `ADMIN` returns `403 ATT_ROLE_NOT_ELIGIBLE`.
+2. At `01:30 IST` after midnight, Admin opens `/admin/attendance` → Operational date stays on yesterday's active night shift; KPI cards are gone; Timeline Roster Table displays Alias, Status, green/blue-and-red Timeline bar with hover tooltips, live work/break totals, `Regularize`, `Audit`, and clickable Employee Calendar modal.
+3. Broker forgets to punch out on `SHIFT_1900` (`19:00–04:00`) → At `07:01 IST` (`shiftEnd + 3h`), record auto-marks `ANOMALY_STALE` → Broker views calendar (seeing `19:00 - --:--` on that cell and `--:--` on Absent days), clicks the day to open `DayDetailModal` with `<ShiftTimelineBar />`, and submits a Regularization Request.
+4. `ADMIN` sees the pending badge increment on `Regularizations` in `Navbar` and in the Dashboard preview card → Opens `/admin/regularizations`, clicks `[Approve]` → `hrm_attendance_records` updates inside `prisma.$transaction`, immutable `AttendanceAuditLog` is created, and Broker's calendar cell updates to `19:00 - 04:00` with `P` + `Regularized` → `npm run ci:quality` passes 100% → ✅ Phase 11 Complete.
 
 

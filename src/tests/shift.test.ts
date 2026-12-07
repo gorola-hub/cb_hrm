@@ -284,23 +284,27 @@ describe('Phase 9: Shift Master & Employee Shift Assignment (FR-ADM-005)', () =>
     });
 
     try {
+      const shiftsBefore = await listShifts();
+      const shift1830 = shiftsBefore.find((s) => s.code === 'SHIFT_1830');
+      expect(shift1830).toBeDefined();
+
       // Simulate concurrent page mount (/api/admin/shifts + /api/admin/shift-assignments)
       const [shifts, snapshot] = await Promise.all([
         listShifts(),
         getShiftManagementSnapshot(),
       ]);
 
-      const shift1830 = shifts.find((s) => s.code === 'SHIFT_1830');
-      expect(shift1830).toBeDefined();
-      expect(shift1830?._count.employeeShifts).toBeGreaterThanOrEqual(2);
+      const shift1830After = shifts.find((s) => s.code === 'SHIFT_1830');
+      expect(shift1830After).toBeDefined();
+      expect(shift1830After?._count.employeeShifts).toBeGreaterThanOrEqual(1);
 
+      // ADMIN is excluded from shift assignments; BROKER receives auto-default SHIFT_1830
       const adminRows = snapshot.assignments.filter((a) => a.user.id === admin.id);
       const brokerRows = snapshot.assignments.filter((a) => a.user.id === brokerId);
-      expect(adminRows).toHaveLength(1);
+      expect(adminRows).toHaveLength(0);
       expect(brokerRows).toHaveLength(1);
-      expect(adminRows[0].shift.code).toBe('SHIFT_1830');
       expect(brokerRows[0].shift.code).toBe('SHIFT_1830');
-      expect(adminRows[0].effectiveTo).toBeNull();
+      expect(brokerRows[0].effectiveTo).toBeNull();
 
       // Admin manually moves broker from default SHIFT_1830 to SHIFT_1730
       const shift1730 = shifts.find((s) => s.code === 'SHIFT_1730');
@@ -318,14 +322,14 @@ describe('Phase 9: Shift Master & Employee Shift Assignment (FR-ADM-005)', () =>
       const activeShift1730 = refreshed.shifts.find((s) => s.code === 'SHIFT_1730');
       expect(activeShift1730?._count.employeeShifts).toBeGreaterThanOrEqual(1);
       expect(activeShift1830?._count.employeeShifts).toBe(
-        (shift1830?._count.employeeShifts ?? 0) - 1
+        (shift1830After?._count.employeeShifts ?? 0) - 1
       );
     } finally {
       await prisma.employeeShift.deleteMany({ where: { userId: admin.id } });
     }
   });
 
-  it('restricts auto-default SHIFT_1830 to BROKER and ADMIN only, keeps ACCOUNTANT in dropdown & manual assign, and excludes/blocks OWNER', async () => {
+  it('restricts auto-default SHIFT_1830 to BROKER only, keeps ACCOUNTANT in dropdown & manual assign, and excludes/blocks ADMIN and OWNER', async () => {
     const shift1730 = await prisma.shift.findUniqueOrThrow({ where: { code: 'SHIFT_1730' } });
     const shift1830 = await prisma.shift.findUniqueOrThrow({ where: { code: 'SHIFT_1830' } });
     const admin = await prisma.user.findFirstOrThrow({
@@ -386,24 +390,23 @@ describe('Phase 9: Shift Master & Employee Shift Assignment (FR-ADM-005)', () =>
 
       const snapshot = await getShiftManagementSnapshot();
 
-      // Auto-default applies strictly to BROKER and ADMIN, NOT ACCOUNTANT or OWNER
+      // Auto-default applies strictly to BROKER, NOT ACCOUNTANT, ADMIN, or OWNER
       const adminRows = snapshot.assignments.filter((a) => a.user.id === admin.id);
       const brokerRows = snapshot.assignments.filter((a) => a.user.id === brokerId);
       const acctRows = snapshot.assignments.filter((a) => a.user.id === acctUserId);
       const ownerRows = snapshot.assignments.filter((a) => a.user.id === ownerUserId);
 
-      expect(adminRows).toHaveLength(1);
-      expect(adminRows[0].shift.code).toBe('SHIFT_1830');
+      expect(adminRows).toHaveLength(0);
       expect(brokerRows).toHaveLength(1);
       expect(brokerRows[0].shift.code).toBe('SHIFT_1830');
       expect(acctRows).toHaveLength(0);
       expect(ownerRows).toHaveLength(0);
 
-      // Assign Shift dropdown keeps BROKER, ADMIN, and ACCOUNTANT, while removing OWNER
+      // Assign Shift dropdown keeps BROKER and ACCOUNTANT, while removing ADMIN and OWNER
       const employeeIds = snapshot.employees.map((e) => e.id);
       expect(employeeIds).toContain(brokerId);
-      expect(employeeIds).toContain(admin.id);
       expect(employeeIds).toContain(acctUserId);
+      expect(employeeIds).not.toContain(admin.id);
       expect(employeeIds).not.toContain(ownerUserId);
 
       // Unassigned ACCOUNTANT & OWNER resolve to null (no automatic SHIFT_1830 fallback)

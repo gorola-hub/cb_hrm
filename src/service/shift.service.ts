@@ -1,4 +1,4 @@
-import { EXCLUDED_SHIFT_ASSIGNMENT_ROLES } from '@/lib/constants';
+import { ALLOWED_ATTENDANCE_ROLES, EXCLUDED_SHIFT_ASSIGNMENT_ROLES } from '@/lib/constants';
 import {
   assignShiftInTransaction,
   createShiftRecord,
@@ -279,13 +279,14 @@ export async function assignEmployeeShift(input: {
   if (
     EXCLUDED_SHIFT_ASSIGNMENT_ROLES.includes(
       targetRole as (typeof EXCLUDED_SHIFT_ASSIGNMENT_ROLES)[number]
-    )
+    ) ||
+    !ALLOWED_ATTENDANCE_ROLES.includes(targetRole as (typeof ALLOWED_ATTENDANCE_ROLES)[number])
   ) {
     return {
       success: false as const,
       error: {
         code: 'SHIFT_ROLE_FORBIDDEN',
-        message: 'Shift assignments are disabled for the OWNER role.',
+        message: 'Shift assignments are only permitted for BROKER and ACCOUNTANT roles.',
         status: 403,
       },
     };
@@ -412,13 +413,14 @@ export async function updateEmployeeShiftAssignment(
   if (
     EXCLUDED_SHIFT_ASSIGNMENT_ROLES.includes(
       targetRole as (typeof EXCLUDED_SHIFT_ASSIGNMENT_ROLES)[number]
-    )
+    ) ||
+    !ALLOWED_ATTENDANCE_ROLES.includes(targetRole as (typeof ALLOWED_ATTENDANCE_ROLES)[number])
   ) {
     return {
       success: false as const,
       error: {
         code: 'SHIFT_ROLE_FORBIDDEN',
-        message: 'Shift assignments are disabled for the OWNER role.',
+        message: 'Shift assignments are only permitted for BROKER and ACCOUNTANT roles.',
         status: 403,
       },
     };

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 import { GET as monthlyHandler } from '@/app/api/attendance/monthly/route';
 import { prisma } from '@/lib/prisma';
 
-let mockUser: { id: string; email: string } | null = null;
+let mockUser: { id: string; email: string; role: { code: string; name: string } } | null = null;
 
 vi.mock('@/lib/auth', () => ({
   auth: () => Promise.resolve(mockUser ? { user: mockUser } : null),
@@ -23,7 +23,7 @@ describe('Monthly Attendance API Route Integration', () => {
     });
     if (!broker) throw new Error('Broker not found');
     brokerId = broker.id;
-    mockUser = { id: brokerId, email: broker.email };
+    mockUser = { id: brokerId, email: broker.email, role: { code: 'BROKER', name: 'Broker' } };
   });
 
   afterAll(async () => {

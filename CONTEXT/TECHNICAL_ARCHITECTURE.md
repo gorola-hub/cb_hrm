@@ -44,7 +44,8 @@ Capital Bridge operates two decoupled, specialized web applications powered by a
 |                                                                                        |
 | HRM-Owned Tables:                                                                      |
 |   hrm_shifts, hrm_employee_shifts, hrm_attendance_records, hrm_break_records,          |
-|   hrm_leave_requests, hrm_holidays, hrm_attendance_audit_logs                          |
+|   hrm_leave_types, hrm_leave_balances, hrm_leave_requests, hrm_holidays,               |
+|   hrm_attendance_audit_logs, hrm_regularization_requests                               |
 +----------------------------------------------------------------------------------------+
 
 ### Why Standalone Repositories Instead of a Monorepo?
@@ -68,7 +69,7 @@ Both applications connect via their respective DATABASE_URL environment variable
 | Table Name | Managed By | Foreign Key Relations | Description / Purpose |
 |---|:---:|---|---|
 | users | CRM | roleId -> roles.id, designationId -> designations.id | Single source of truth for credentials and employee identity. |
-| roles | CRM | Referenced by role_permissions and users | Master roles (Admin, Broker, Accountant, Dispatcher). |
+| roles | CRM | Referenced by role_permissions and users | Master roles (Admin, Broker, Accountant, Owner). |
 | designations | CRM | Referenced by users | Dynamic company designations. |
 | permissions | CRM | Referenced by role_permissions | Master catalog of granular system permissions. |
 | role_permissions | CRM | roleId -> roles.id, permissionCode -> permissions.code | Role-permission assignment matrix. |
@@ -79,6 +80,7 @@ Both applications connect via their respective DATABASE_URL environment variable
 | hrm_leave_requests | HRM | userId -> users.id, reviewedBy -> users.id | Employee leave applications, date ranges, and approval status. |
 | hrm_holidays | HRM | None | Company official public holidays. |
 | hrm_attendance_audit_logs | HRM | attendanceRecordId -> hrm_attendance_records.id, adminId -> users.id | Audit log for any admin edits/regularizations. |
+| hrm_regularization_requests | HRM | userId -> users.id, attendanceRecordId -> hrm_attendance_records.id, reviewedBy -> users.id | Employee-submitted regularization requests and admin approval queue. |
 
 ---
 
@@ -184,7 +186,7 @@ enum AttendanceStatus {
   A             // Absent (< 5.0 hrs net work or missed shift)
   WO            // Week Off (Saturday / Sunday)
   LV            // Approved Leave
-  ANOMALY_STALE // Forgotten punch-out (> 16 hours)
+  ANOMALY_STALE // Forgotten punch-out (> shiftEnd + 3h, 12h fallback if unshifted)
 }
 
 // Note: Dynamic leave types (`PAID` seeded by default; Admin-managed in `hrm_leave_types`)
@@ -336,11 +338,11 @@ model AttendanceAuditLog {
 
 Permissions are registered in the existing permissions table in the shared database under categories ATTENDANCE and LEAVE:
 
-- `ATTENDANCE_MARK`: Punch in/out and take breaks (Assigned to: All Employees, Admin)
-- `ATTENDANCE_VIEW_ALL`: View company-wide attendance rosters (Assigned to: Admin)
-- `ATTENDANCE_EDIT`: Edit and regularize any attendance record (Assigned to: Admin)
-- `LEAVE_REQUEST`: Submit personal leave requests (Assigned to: All Employees, Admin)
-- `LEAVE_APPROVE`: Approve or reject employee leave requests (Assigned to: Admin)
+- `ATTENDANCE_MARK`: Punch in/out, take breaks, and request regularizations (Assigned to: `BROKER`, `ACCOUNTANT`; blocked for `ADMIN`/`OWNER`)
+- `ATTENDANCE_VIEW_ALL`: View Admin Dashboard, company-wide attendance timelines, and employee calendars (Assigned to: `ADMIN`)
+- `ATTENDANCE_EDIT`: Edit/regularize records and approve/reject employee regularization requests (Assigned to: `ADMIN`)
+- `LEAVE_REQUEST`: Submit personal leave requests (Assigned to: `BROKER`, `ACCOUNTANT`; blocked for `ADMIN`/`OWNER`)
+- `LEAVE_APPROVE`: Approve or reject employee leave requests (Assigned to: `ADMIN`)
 
 ---
 

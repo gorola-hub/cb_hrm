@@ -7,6 +7,7 @@ const HRM_OWNED_ENUMS = new Set([
   'attendancestatus',
   'leavetype',
   'leavestatus',
+  'regularizationstatus',
 ]);
 
 function stripSqlCommentsAndLiterals(sql) {

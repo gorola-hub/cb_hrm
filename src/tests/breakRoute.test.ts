@@ -4,7 +4,7 @@ import { POST as startBreakHandler } from '@/app/api/attendance/break/start/rout
 import { POST as endBreakHandler } from '@/app/api/attendance/break/end/route';
 import { prisma } from '@/lib/prisma';
 
-let mockUser: { id: string; email: string } | null = null;
+let mockUser: { id: string; email: string; role: { code: string; name: string } } | null = null;
 
 vi.mock('@/lib/auth', () => ({
   auth: () => Promise.resolve(mockUser ? { user: mockUser } : null),
@@ -30,7 +30,7 @@ describe('Break API Routes Integration', () => {
     });
     if (!broker) throw new Error('Broker not found');
     brokerId = broker.id;
-    mockUser = { id: brokerId, email: broker.email };
+    mockUser = { id: brokerId, email: broker.email, role: { code: 'BROKER', name: 'Broker' } };
 
     await prisma.breakRecord.deleteMany({
       where: { attendanceRecord: { userId: brokerId } },

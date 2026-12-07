@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
-import { EXCLUDED_ROSTER_ROLES } from '@/lib/constants';
-import { getISTDateString } from '@/lib/dateUtils';
+import { ALLOWED_ATTENDANCE_ROLES } from '@/lib/constants';
 import { DisallowedRosterRoleError, getLiveRoster } from '@/service/adminAttendance.service';
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -12,9 +11,9 @@ export async function GET(request: Request) {
     if (response) return response;
 
     const { searchParams } = new URL(request.url);
-    const dateParam = searchParams.get('date') || getISTDateString();
+    const rawDateParam = searchParams.get('date');
 
-    if (!DATE_REGEX.test(dateParam)) {
+    if (rawDateParam && !DATE_REGEX.test(rawDateParam)) {
       return errorResponse('VALIDATION_ERROR', 'Invalid date format. Expected YYYY-MM-DD.', 400);
     }
 
@@ -27,19 +26,20 @@ export async function GET(request: Request) {
     const singleRoleCode = searchParams.get('roleCode')?.trim().toUpperCase() || undefined;
 
     const rolesToValidate = [...rawRoleCodes, ...(singleRoleCode ? [singleRoleCode] : [])];
-    const disallowed = rolesToValidate.filter((code) =>
-      EXCLUDED_ROSTER_ROLES.includes(code as (typeof EXCLUDED_ROSTER_ROLES)[number])
+    const disallowed = rolesToValidate.filter(
+      (code) =>
+        !ALLOWED_ATTENDANCE_ROLES.includes(code as (typeof ALLOWED_ATTENDANCE_ROLES)[number])
     );
     if (disallowed.length > 0) {
       return errorResponse(
         'VALIDATION_ERROR',
-        `ADMIN and OWNER roles cannot be selected in the attendance roster filter (${disallowed.join(', ')}).`,
+        `Only BROKER and ACCOUNTANT roles can be selected in the attendance roster filter (${disallowed.join(', ')}).`,
         400
       );
     }
 
     const data = await getLiveRoster({
-      date: dateParam,
+      date: rawDateParam || undefined,
       shiftId: searchParams.get('shiftId') || undefined,
       roleCodes: hasRoleCodesParam ? rawRoleCodes : undefined,
       roleCode: singleRoleCode,

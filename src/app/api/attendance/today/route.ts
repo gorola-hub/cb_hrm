@@ -1,24 +1,13 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireAttendanceParticipantUser } from '@/lib/apiHelpers';
 import { getTodayShiftState } from '@/service/attendance.service';
 
 export async function GET() {
   try {
-    const session = await auth();
-    if (!session?.user?.id) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: 'AUTH_UNAUTHORIZED',
-            message: 'You must be signed in to view shift status.',
-          },
-        },
-        { status: 401 }
-      );
-    }
+    const { user, response } = await requireAttendanceParticipantUser();
+    if (response || !user) return response!;
 
-    const state = await getTodayShiftState(session.user.id);
+    const state = await getTodayShiftState(user.id);
     return NextResponse.json({ success: true, ...state }, { status: 200 });
   } catch {
     return NextResponse.json(

@@ -45,7 +45,7 @@ export async function startBreak(userId: string, breakTime: Date = new Date()): 
       error: {
         code: 'ATT_SHIFT_STALE',
         message:
-          'Your previous shift exceeded 16 hours without punching out and has been flagged as stale for admin regularization.',
+          'Your previous shift exceeded 3 hours past shift end without punching out and has been flagged as stale for regularization.',
       },
     };
   }
@@ -89,7 +89,7 @@ export async function endBreak(userId: string, resumeTime: Date = new Date()): P
       error: {
         code: 'ATT_SHIFT_STALE',
         message:
-          'Your previous shift exceeded 16 hours without punching out and has been flagged as stale for admin regularization.',
+          'Your previous shift exceeded 3 hours past shift end without punching out and has been flagged as stale for regularization.',
       },
     };
   }

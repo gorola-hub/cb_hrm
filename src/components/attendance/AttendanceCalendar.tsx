@@ -7,42 +7,66 @@ import {
   Calendar as CalendarIcon,
   Loader2,
 } from 'lucide-react';
+import { formatISTTime, getISTDateString } from '@/lib/dateUtils';
 import {
   MonthlyAttendanceResponse,
   MonthDayAttendance,
 } from '@/service/attendance.service';
-import { DayDetailModal } from './DayDetailModal';
+import { DayDetailModal, RegularizationRequestSummary } from './DayDetailModal';
 
 interface AttendanceCalendarProps {
   refreshTrigger?: number;
+  fetchUrl?: string;
+  readOnly?: boolean;
+  title?: string;
+  subtitle?: string;
 }
 
-export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) {
-  const [yearMonth, setYearMonth] = useState<string>(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    return `${y}-${m}`;
-  });
+export function AttendanceCalendar({
+  refreshTrigger,
+  fetchUrl = '/api/attendance/monthly',
+  readOnly = false,
+  title = 'Attendance Calendar',
+  subtitle = 'Shift records and work hours anchored to Indian Standard Time',
+}: AttendanceCalendarProps) {
+  const [yearMonth, setYearMonth] = useState<string>(() => getISTDateString().slice(0, 7));
 
   const [loading, setLoading] = useState(true);
   const [calendarData, setCalendarData] = useState<MonthlyAttendanceResponse | null>(null);
   const [selectedDay, setSelectedDay] = useState<MonthDayAttendance | null>(null);
+  const [regRequests, setRegRequests] = useState<RegularizationRequestSummary[]>([]);
 
-  const fetchMonthData = useCallback(async (ym: string) => {
-    try {
-      setLoading(true);
-      const res = await fetch(`/api/attendance/monthly?month=${ym}`);
-      const json = await res.json();
-      if (json.success && json.data) {
-        setCalendarData(json.data);
+  const fetchMonthData = useCallback(
+    async (ym: string) => {
+      try {
+        setLoading(true);
+        const separator = fetchUrl.includes('?') ? '&' : '?';
+        const requestsPromise = !readOnly
+          ? fetch('/api/regularizations', { cache: 'no-store' })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null);
+
+        const [attRes, regJson] = await Promise.all([
+          fetch(`${fetchUrl}${separator}month=${ym}`, { cache: 'no-store' }),
+          requestsPromise,
+        ]);
+
+        const json = await attRes.json();
+        if (json.success && json.data) {
+          setCalendarData(json.data);
+        }
+        if (regJson?.success && Array.isArray(regJson.requests)) {
+          setRegRequests(regJson.requests);
+        }
+      } catch {
+        // Graceful error handling
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      // Graceful error handling
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [fetchUrl, readOnly]
+  );
 
   useEffect(() => {
     fetchMonthData(yearMonth);
@@ -90,8 +114,9 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
       case 'HD':
         return {
           label: 'HD',
-          title: 'Half Day (5h to <8.5h)',
-          className: 'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-[#ffd700]/20 dark:text-[#ffd700] dark:border-[#ffd700]/30',
+          title: 'Half Day (5h to <7.5h)',
+          className:
+            'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-[#ffd700]/20 dark:text-[#ffd700] dark:border-[#ffd700]/30',
         };
       case 'A':
         return {
@@ -115,18 +140,41 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
         return {
           label: 'LIVE',
           title: 'Shift in Progress',
-          className: 'bg-blue-500/20 text-blue-500 dark:text-blue-400 border border-blue-500/30 animate-pulse',
+          className:
+            'bg-blue-500/20 text-blue-500 dark:text-blue-400 border border-blue-500/30 animate-pulse',
         };
       case 'ANOMALY_STALE':
         return {
           label: 'STALE',
-          title: 'Stale Shift (>16h without punch-out — needs regularization)',
+          title: 'Stale Shift (> shift end + 3h without punch-out — needs regularization)',
           className: 'bg-rose-500/20 text-rose-400 border border-rose-500/40',
         };
       default:
         return null;
     }
   }
+
+  function getCellPunchTimes(
+    day: MonthDayAttendance
+  ): { punchIn: string; punchOut: string } | null {
+    if (day.status === 'LV' || day.status === 'A') {
+      return { punchIn: '--:--', punchOut: '--:--' };
+    }
+    if (day.status === 'WO' || day.status === null) {
+      return null;
+    }
+    if (day.firstPunchIn) {
+      return {
+        punchIn: formatISTTime(day.firstPunchIn),
+        punchOut: day.lastPunchOut ? formatISTTime(day.lastPunchOut) : '--:--',
+      };
+    }
+    return null;
+  }
+
+  const selectedDayReg = selectedDay
+    ? regRequests.find((r) => r.workDate === selectedDay.date) ?? null
+    : null;
 
   return (
     <div className="bg-card border border-border rounded-2xl p-6 shadow-xl space-y-6 card-noise text-card-foreground">
@@ -137,12 +185,8 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
             <CalendarIcon className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-xl font-bold text-foreground font-serif">
-              Attendance Calendar
-            </h2>
-            <p className="text-xs text-muted-foreground font-serif">
-              Shift records and work hours anchored to Indian Standard Time
-            </p>
+            <h2 className="text-xl font-bold text-foreground font-serif">{title}</h2>
+            <p className="text-xs text-muted-foreground font-serif">{subtitle}</p>
           </div>
         </div>
 
@@ -262,20 +306,28 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
             {Array.from({ length: paddingDays }).map((_, idx) => (
               <div
                 key={`pad-${idx}`}
-                className="h-20 sm:h-24 bg-secondary/30 border border-border/40 rounded-xl opacity-30"
+                className="h-24 sm:h-28 bg-secondary/30 border border-border/40 rounded-xl opacity-30"
               />
             ))}
 
             {/* Actual Month Days */}
             {calendarData?.days.map((day) => {
               const badge = getBadgeConfig(day.status);
-              const isClickable = !!day.firstPunchIn || day.status === 'P' || day.status === 'HD' || day.status === 'A';
+              const cellTimes = getCellPunchTimes(day);
+              const isClickable =
+                day.status !== 'LV' &&
+                day.status !== 'WO' &&
+                (!!day.firstPunchIn ||
+                  day.status === 'P' ||
+                  day.status === 'HD' ||
+                  day.status === 'A' ||
+                  day.status === 'ANOMALY_STALE');
 
               return (
                 <div
                   key={day.date}
                   onClick={() => isClickable && setSelectedDay(day)}
-                  className={`h-20 sm:h-24 p-2 rounded-xl border flex flex-col justify-between transition relative ${
+                  className={`h-24 sm:h-28 p-2 rounded-xl border flex flex-col justify-between transition relative ${
                     isClickable
                       ? 'bg-secondary border-border hover:border-amber-400/60 hover:bg-muted cursor-pointer'
                       : day.isWeekend
@@ -297,19 +349,28 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
 
                   <div className="space-y-1">
                     {badge && (
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 flex-wrap">
                         <span
                           title={badge.title}
                           className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${badge.className}`}
                         >
                           {badge.label}
                         </span>
+                        {day.netWorkMinutes > 0 && (
+                          <span className="text-[10px] font-mono text-muted-foreground font-medium">
+                            {(day.netWorkMinutes / 60).toFixed(1)}h
+                          </span>
+                        )}
                       </div>
                     )}
 
-                    {day.netWorkMinutes > 0 && (
-                      <div className="text-[10px] font-mono text-muted-foreground font-medium">
-                        {(day.netWorkMinutes / 60).toFixed(1)}h
+                    {cellTimes && (
+                      <div
+                        data-testid={`day-times-${day.date}`}
+                        className="flex items-center justify-between gap-1 text-[10px] font-mono text-muted-foreground"
+                      >
+                        <span>{cellTimes.punchIn}</span>
+                        <span>{cellTimes.punchOut}</span>
                       </div>
                     )}
                   </div>
@@ -324,7 +385,10 @@ export function AttendanceCalendar({ refreshTrigger }: AttendanceCalendarProps) 
       {selectedDay && (
         <DayDetailModal
           day={selectedDay}
+          readOnly={readOnly}
+          existingRequest={selectedDayReg}
           onClose={() => setSelectedDay(null)}
+          onRegularizationSubmitted={() => fetchMonthData(yearMonth)}
         />
       )}
     </div>

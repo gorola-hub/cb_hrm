@@ -34,6 +34,25 @@ describe('HRM Shared-Database Migration Isolation Guard (Phase 7.5)', () => {
     expect(result.violations).toEqual([]);
   });
 
+  it('allows RegularizationStatus enum and hrm_regularization_requests table DDL', () => {
+    const regSql = `
+      CREATE TYPE "RegularizationStatus" AS ENUM ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED');
+      CREATE TABLE "hrm_regularization_requests" (
+        "id" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "status" "RegularizationStatus" NOT NULL DEFAULT 'PENDING',
+        CONSTRAINT "hrm_regularization_requests_pkey" PRIMARY KEY ("id")
+      );
+      CREATE INDEX "hrm_regularization_requests_userId_workDate_status_idx"
+        ON "hrm_regularization_requests"("userId", "workDate", "status");
+      ALTER TABLE "hrm_regularization_requests" ADD CONSTRAINT "hrm_regularization_requests_userId_fkey"
+        FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    `;
+    const result = validateHrmMigrationSql(regSql, 'reg_hrm.sql');
+    expect(result.valid).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
   it('rejects DDL mutating CRM-owned tables or unknown non-hrm_* tables', () => {
     const forbiddenCases = [
       'ALTER TABLE "users" ADD COLUMN "leaveDays" INTEGER;',

@@ -152,10 +152,10 @@ Deploy `cb_hrm` as a **new Web Service inside the existing "Capital Bridge" Rail
 
 ---
 
-### Decision 8: Automated Stale Shift Anomaly Marking after 16 Hours
+### Decision 8: Automated Stale Shift Anomaly Marking after 16 Hours *(Updated by Decision 14)*
 
 **Date:** 2026-10-26  
-**Status:** Accepted  
+**Status:** Superseded by Decision 14 (`shiftEnd + 3h` dynamic threshold)  
 
 #### Context
 If an employee forgets to punch out at the end of their shift, unconstrained timers would continue accumulating hours indefinitely, resulting in 40+ hour phantom shifts and corrupting attendance analytics.
@@ -245,6 +245,81 @@ Paid Leave accrual, leave deduction bucketing, and year-end carry-forward rollov
 #### Rationale
 - Matches company HR/accounting policy (`Apr–Mar`) cleanly with zero Prisma schema changes or migrations.
 - Prevents recent Q4 hires (e.g., joined Nov 15 → eligible Feb 1) from losing Feb–Mar accrual capacity at Dec 31 inside their active Financial Year.
+
+---
+
+### Decision 13: Role-Scoped Admin Dashboard, Attendance Isolation & Shift Exclusion (`BROKER` + `ACCOUNTANT` Only)
+
+**Date:** 2026-12-07  
+**Status:** Accepted  
+
+#### Context
+Administrators (`ADMIN`) do not record personal attendance, breaks, or shifts in Capital Bridge HRM. Previously, `/dashboard` rendered `PunchCard` and `AttendanceCalendar` for `ADMIN` users, personal `/api/attendance/*` endpoints did not enforce role isolation, `ADMIN` was included in `DEFAULT_SHIFT_ELIGIBLE_ROLES` (`SHIFT_1830`), and documentation/filters referenced unused roles (`DISPATCHER`, `OPERATIONS`). Additionally, the `/admin/attendance` page needed to shed top KPI summary cards in favor of an operational timeline and per-employee calendar view.
+
+#### Decision
+1. **Strict Attendance & Shift Role Scoping:**
+   - Only **`BROKER`** and **`ACCOUNTANT`** participate in attendance, rosters, and Admin Dashboard metrics (`BROKER` selected by default on Admin Dashboard & `/admin/attendance`).
+   - **`ADMIN`** and **`OWNER`** are blocked at both the UI (`/dashboard` branches on `session.user.role.code`) and API boundary (`requireAttendanceParticipantUser()` returning `403 ATT_ROLE_NOT_ELIGIBLE` on `/api/attendance/today`, `punch-in`, `punch-out`, `break/start`, `break/end`, and `monthly`).
+   - **`ADMIN`** is added to `EXCLUDED_SHIFT_ASSIGNMENT_ROLES` alongside `OWNER`, and `ACCOUNTANT` remains manual-assignment-only in `/admin/shifts` (`DEFAULT_SHIFT_ELIGIBLE_ROLES = ['BROKER']`).
+2. **Dedicated Admin Dashboard (`/dashboard` for `ADMIN`):**
+   - Renders 6 KPI cards (*On Shift Now*, *On Break*, *Late Today*, *On Leave*, *Stale Anomalies*, *Absent*), an Attendance Donut Chart (center = total active employees; slices = *Present* [`WORKING` + `ON_BREAK` + `P` + `HD`], *On Leave* [`LV`], *Absent* [`OFFLINE` + `A` + `ANOMALY_STALE`]), an *On Shift* alias card (all employees who punched in today), a *Currently on Breaks* live-duration card, a *Total Breaks of the Day* 3-field summary card, and two latest-2 request preview cards (*Pending Leave Requests* and *Pending Regularization Requests* with `View All` links).
+3. **Restructured `/admin/attendance` Timeline & Employee Calendar Modal:**
+   - Removes KPI cards from `/admin/attendance` and renders a per-employee **Timeline Roster Table** (Alias → Status → Proportional Work/Break Timeline Bar with hover tooltips → Total Work Time → Total Breaks → Total Break Time → `Regularize` / `Audit` actions).
+   - Clicking an employee opens their monthly `AttendanceCalendar` via `GET /api/admin/attendance/employee/[userId]/monthly`, and `DayDetailModal` embeds the shared `<ShiftTimelineBar />` for both employees and admins.
+
+#### Rationale
+- Prevents phantom Admin shift/attendance records and aligns HRM strictly with actual operational roles (`BROKER` and `ACCOUNTANT`).
+- Gives Administrators an executive real-time pulse on `/dashboard` while turning `/admin/attendance` into a high-density operational timeline inspector.
+
+---
+
+### Decision 14: Dynamic Per-Shift Stale Threshold (`shiftEnd + 3h`) & Post-Midnight Operational Date Rollover
+
+**Date:** 2026-12-07  
+**Status:** Accepted (Updates Decision 8)  
+
+#### Context
+Decision 8 previously flagged any `IN_PROGRESS` shift as `ANOMALY_STALE` after a fixed 16-hour window from `firstPunchIn`. For standard 9-hour night shifts (e.g., `19:00 – 04:00 IST`), waiting 16 hours delayed stale detection until `11:00 IST` instead of flagging forgotten punch-outs shortly after shift completion (`07:00 IST` = 3 hours after shift end, or 12 hours from scheduled start). Furthermore, both `LiveRosterTable` and `/api/admin/attendance` defaulted the `"Today"` date filter to `getISTDateString()`, causing active night shifts to vanish into `"Absent/Offline"` as soon as the clock crossed `00:00 IST`.
+
+#### Decision
+1. **Per-Shift Dynamic Stale Threshold (`BR-IST-004` update):**
+   - An `IN_PROGRESS` record (`lastPunchOut = null`) becomes `ANOMALY_STALE` when `referenceTime > scheduledShiftStart + shift.durationMins + 180 minutes` (3 hours after scheduled shift end, computed from `parseShiftStartInIST(record.workDate, shift.startTime)`).
+   - If an attendance record has no linked shift (`shift === null`), fall back to `firstPunchIn + 12 hours` (`720 minutes`).
+2. **Post-Midnight Operational Date Resolution (`resolveOperationalWorkDate`):**
+   - When the Admin Dashboard or `/api/admin/attendance` omits an explicit `?date=` parameter, the server resolves the active operational `workDate` in IST:
+     1. If `todayIST` already has attendance records, use `todayIST`.
+     2. Else if non-stale `IN_PROGRESS` shifts exist on `yesterdayIST` (or the most recent prior `workDate` within 24h), use that running shift's `workDate`.
+     3. Else if the current IST time is before the afternoon rollover cutoff (`12:00 IST` noon by default), stay on `yesterdayIST` so completed/stale night shifts remain visible throughout the morning wrap-up window.
+     4. Explicit `?date=YYYY-MM-DD` selections always bypass automatic resolution.
+
+#### Rationale
+- Anchoring stale detection to `shiftEnd + 3h` handles both early punch-ins (`BR-IST-002`) and variable shift durations accurately (e.g., 8h, 8.5h, 9h, or 10h shifts) without premature or delayed flagging.
+- Server-resolved operational dates prevent the `00:00 IST` midnight cliff on live dashboards and Friday-night → Saturday-morning rosters.
+
+---
+
+### Decision 15: Employee-Initiated Regularization Requests (`hrm_regularization_requests`) & Dual-Entry Admin Workflow
+
+**Date:** 2026-12-07  
+**Status:** Accepted  
+
+#### Context
+Previously, only Administrators could initiate attendance corrections via the `[Regularize]` modal on `/admin/attendance`. With dynamic `shiftEnd + 3h` stale detection and calendar visibility, employees need a formal self-service way to request regularization for `ANOMALY_STALE`, `A` (missed punch), `HD`, or `P` days directly from their calendar `DayDetailModal`, routed to an Admin approval queue with notification badges (parallel to Leave Approvals), while Admins also retain direct `[Regularize]` access on the `/admin/attendance` timeline table.
+
+#### Decision
+1. **New HRM-Owned Table (`hrm_regularization_requests`):**
+   - Add `RegularizationRequest` (`hrm_regularization_requests`) and `RegularizationStatus` (`PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`) via an HRM-only migration (`npm run db:verify-migrations` compliant; zero CRM mutations).
+   - Store `userId`, nullable `attendanceRecordId` (`onDelete: SetNull`, allowing requests on unpunched `A` weekdays), `workDate`, `requestedPunchIn`, `requestedPunchOut`, `reason`, `status`, `reviewedBy`, `reviewedAt`, and `adminNotes`.
+2. **Employee Request & Dedicated Admin Queue (`/admin/regularizations`):**
+   - Non-admin employees (`BROKER`, `ACCOUNTANT`) can submit or cancel `PENDING` regularization requests from `DayDetailModal` in `/dashboard` (`POST /api/regularizations`, `GET /api/regularizations`, `POST /api/regularizations/[id]/cancel`).
+   - Administrators see a **`Regularizations`** nav link (`/admin/regularizations`) with a live pending count badge in `Navbar`, a max-2 preview card on Admin `/dashboard`, and full Approve/Reject controls on `/admin/regularizations`.
+   - Approving a regularization request runs inside `prisma.$transaction`: upserts/updates `hrm_attendance_records` (auto-closing any open breaks, recalculating gross/net/timeliness/status, setting `isRegularized = true`), creates an immutable `hrm_attendance_audit_logs` entry, and marks the request `APPROVED`.
+   - Direct `[Regularize]` (`AttendanceEditModal`) remains available on `/admin/attendance` timeline rows for Admin-initiated adjustments.
+
+#### Rationale
+- Mirrors the proven `Leaves` vs. `Leave Approvals` mental model without cluttering `/admin/attendance`'s timeline view.
+- Guarantees full auditability (`AttendanceAuditLog` + `isRegularized = true`) whether a fix originates from an employee request or a direct Admin edit.
+
 
 
 

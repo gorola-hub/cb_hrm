@@ -3,33 +3,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_ROSTER_ROLES, EXCLUDED_ROSTER_ROLES } from '@/lib/constants';
 import {
-  Activity,
-  AlertTriangle,
+  computeSpanSeconds,
+  formatSecondsAsDuration,
+  sumBreakDurationSeconds,
+} from '@/lib/dateUtils';
+import {
+  CalendarDays,
   ChevronDown,
-  ChevronUp,
-  Clock,
-  Coffee,
   FileEdit,
   History,
   Loader2,
   Search,
   ShieldAlert,
-  UserCheck,
-  UserMinus,
   X,
 } from 'lucide-react';
 import { AttendanceEditModal, RosterEntryItem } from './AttendanceEditModal';
-
-interface RosterKpis {
-  totalEmployees: number;
-  onShiftCount: number;
-  onBreakCount: number;
-  lateCount: number;
-  onLeaveCount: number;
-  staleCount: number;
-  completedCount: number;
-  offlineCount: number;
-}
+import { EmployeeCalendarModal } from './EmployeeCalendarModal';
+import { ShiftTimelineBar } from '@/components/attendance/ShiftTimelineBar';
 
 interface FiltersMeta {
   shifts: Array<{ id: string; code: string; displayName: string; startTime: string }>;
@@ -46,41 +36,28 @@ interface AuditLogEntry {
   admin: { id: string; name: string; email: string };
 }
 
-function getDefaultISTDate(): string {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-}
-
-function formatISTTime(value?: string | Date | null): string {
-  if (!value) return '--:--';
-  return new Date(value).toLocaleTimeString('en-US', {
-    timeZone: 'Asia/Kolkata',
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 function getLiveBadge(entry: RosterEntryItem) {
   switch (entry.liveState) {
     case 'WORKING':
       return {
         label: 'On Shift',
-        className: 'bg-blue-500/20 text-blue-500 dark:text-blue-400 border-blue-500/30',
+        className: 'bg-blue-500/20 text-blue-600 dark:text-blue-400 border-blue-500/30',
       };
     case 'ON_BREAK':
       return {
         label: 'On Break',
-        className: 'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-amber-400/20 dark:text-[#ffd700] dark:border-amber-400/30',
+        className:
+          'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-amber-400/20 dark:text-[#ffd700] dark:border-amber-400/30',
       };
     case 'ANOMALY_STALE':
       return {
-        label: 'Stale (>16h)',
-        className: 'bg-rose-500/20 text-rose-400 border-rose-500/40 animate-pulse',
+        label: 'Stale',
+        className: 'bg-rose-500/20 text-rose-500 dark:text-rose-400 border-rose-500/40 animate-pulse',
       };
     case 'ON_LEAVE':
       return {
         label: 'On Leave (LV)',
-        className: 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30',
+        className: 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border-indigo-500/30',
       };
     case 'WEEK_OFF':
       return {
@@ -92,30 +69,60 @@ function getLiveBadge(entry: RosterEntryItem) {
       if (st === 'P') {
         return {
           label: 'Present (P)',
-          className: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
+          className: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
         };
       }
       if (st === 'HD') {
         return {
           label: 'Half Day (HD)',
-          className: 'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-amber-400/20 dark:text-[#ffd700] dark:border-amber-400/30',
+          className:
+            'bg-amber-500/15 text-amber-800 border-amber-600/30 dark:bg-amber-400/20 dark:text-[#ffd700] dark:border-amber-400/30',
         };
       }
       return {
         label: 'Absent (A)',
-        className: 'bg-rose-500/20 text-rose-400 border-rose-500/30',
+        className: 'bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-500/30',
       };
     }
     default:
       return {
-        label: 'Offline',
+        label: 'Absent',
         className: 'bg-muted text-muted-foreground border-border',
       };
   }
 }
 
+function computeBreakMetrics(entry: RosterEntryItem, nowMs: number) {
+  return {
+    breakCount: entry.breaks.length,
+    totalBreakSeconds: sumBreakDurationSeconds(entry.breaks, nowMs),
+  };
+}
+
+function computeWorkSeconds(
+  entry: RosterEntryItem,
+  totalBreakSeconds: number,
+  nowMs: number
+): number {
+  const att = entry.attendance;
+  if (!att || att.status === 'LV' || att.status === 'WO') return 0;
+
+  if (att.status === 'IN_PROGRESS' && att.firstPunchIn) {
+    const grossSeconds = computeSpanSeconds(att.firstPunchIn, null, att.grossMinutes, nowMs);
+    return Math.max(0, grossSeconds - totalBreakSeconds);
+  }
+
+  if (att.firstPunchIn && att.lastPunchOut && !att.isRegularized) {
+    const grossSeconds = computeSpanSeconds(att.firstPunchIn, att.lastPunchOut, att.grossMinutes);
+    return Math.max(0, grossSeconds - totalBreakSeconds);
+  }
+
+  return Math.max(0, Math.round((att.netWorkMinutes ?? 0) * 60));
+}
+
 export function LiveRosterTable() {
-  const [workDate, setWorkDate] = useState(getDefaultISTDate);
+  const [explicitDate, setExplicitDate] = useState<string | null>(null);
+  const [resolvedWorkDate, setResolvedWorkDate] = useState('');
   const [shiftId, setShiftId] = useState('');
   const [selectedRoles, setSelectedRoles] = useState<string[]>([...DEFAULT_ROSTER_ROLES]);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
@@ -124,16 +131,21 @@ export function LiveRosterTable() {
   const [search, setSearch] = useState('');
 
   const [loading, setLoading] = useState(true);
-  const [kpis, setKpis] = useState<RosterKpis | null>(null);
   const [roster, setRoster] = useState<RosterEntryItem[]>([]);
   const [filtersMeta, setFiltersMeta] = useState<FiltersMeta>({
     shifts: [],
     roles: [],
     designations: [],
   });
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const [expandedBreaks, setExpandedBreaks] = useState<Record<string, boolean>>({});
   const [editingEntry, setEditingEntry] = useState<RosterEntryItem | null>(null);
+  const [calendarEmployee, setCalendarEmployee] = useState<{
+    userId: string;
+    alias: string;
+    name: string;
+    roleCode: string;
+  } | null>(null);
   const [auditModal, setAuditModal] = useState<{
     employeeName: string;
     logs: AuditLogEntry[];
@@ -172,6 +184,11 @@ export function LiveRosterTable() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    const tick = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, []);
+
   const toggleRole = (code: string) => {
     const normalized = code.toUpperCase();
     if (EXCLUDED_ROSTER_ROLES.includes(normalized as (typeof EXCLUDED_ROSTER_ROLES)[number])) {
@@ -187,27 +204,14 @@ export function LiveRosterTable() {
       setLoading(false);
       setError(null);
       setRoster([]);
-      setKpis((prev) =>
-        prev
-          ? {
-              totalEmployees: 0,
-              onShiftCount: 0,
-              onBreakCount: 0,
-              lateCount: 0,
-              onLeaveCount: 0,
-              staleCount: 0,
-              completedCount: 0,
-              offlineCount: 0,
-            }
-          : prev
-      );
       return;
     }
 
     try {
       setLoading(true);
       setError(null);
-      const params = new URLSearchParams({ date: workDate });
+      const params = new URLSearchParams();
+      if (explicitDate) params.set('date', explicitDate);
       if (shiftId) params.set('shiftId', shiftId);
       params.set('roleCodes', selectedRoles.join(','));
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
@@ -216,8 +220,10 @@ export function LiveRosterTable() {
       const res = await fetch(`/api/admin/attendance?${params.toString()}`);
       const json = await res.json();
       if (res.ok && json.success && json.data) {
-        setKpis(json.data.kpis);
         setRoster(json.data.roster);
+        if (json.data.workDate) {
+          setResolvedWorkDate(json.data.workDate);
+        }
         if (json.data.filtersMeta) {
           setFiltersMeta(json.data.filtersMeta);
         }
@@ -229,7 +235,7 @@ export function LiveRosterTable() {
     } finally {
       setLoading(false);
     }
-  }, [workDate, shiftId, selectedRoles, statusFilter, search]);
+  }, [explicitDate, shiftId, selectedRoles, statusFilter, search]);
 
   useEffect(() => {
     fetchRoster();
@@ -237,58 +243,29 @@ export function LiveRosterTable() {
 
   async function handleOpenAuditLogs(entry: RosterEntryItem) {
     if (!entry.attendance?.id) return;
-    setAuditModal({ employeeName: entry.user.name, logs: [], loading: true });
+    setAuditModal({ employeeName: entry.user.alias || entry.user.name, logs: [], loading: true });
     try {
       const res = await fetch(`/api/admin/attendance/${entry.attendance.id}/audit-logs`);
       const json = await res.json();
       setAuditModal({
-        employeeName: entry.user.name,
+        employeeName: entry.user.alias || entry.user.name,
         logs: res.ok && json.success ? json.logs : [],
         loading: false,
       });
     } catch {
-      setAuditModal({ employeeName: entry.user.name, logs: [], loading: false });
+      setAuditModal({
+        employeeName: entry.user.alias || entry.user.name,
+        logs: [],
+        loading: false,
+      });
     }
   }
 
+  const effectiveWorkDate = explicitDate ?? resolvedWorkDate;
+
   return (
     <div className="space-y-6">
-      {/* KPI Metric Cards */}
-      {kpis && (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          {[
-            { label: 'On Shift Now', value: kpis.onShiftCount, icon: Activity, tone: 'text-blue-400' },
-            { label: 'On Break', value: kpis.onBreakCount, icon: Coffee, tone: 'text-amber-700 dark:text-[#ffd700]' },
-            { label: 'Late Today', value: kpis.lateCount, icon: Clock, tone: 'text-amber-700 dark:text-amber-400' },
-            { label: 'On Leave', value: kpis.onLeaveCount, icon: UserCheck, tone: 'text-indigo-400' },
-            {
-              label: 'Stale Anomalies',
-              value: kpis.staleCount,
-              icon: AlertTriangle,
-              tone: 'text-rose-400',
-            },
-            { label: 'Offline', value: kpis.offlineCount, icon: UserMinus, tone: 'text-muted-foreground' },
-          ].map((card) => {
-            const Icon = card.icon;
-            return (
-              <div
-                key={card.label}
-                className="bg-card border border-border rounded-2xl p-4 shadow-lg card-noise space-y-1.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground font-serif">
-                    {card.label}
-                  </span>
-                  <Icon className={`w-4 h-4 ${card.tone}`} />
-                </div>
-                <div className="text-2xl font-bold font-mono text-foreground">{card.value}</div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Filter Bar & Roster Container */}
+      {/* Filter Bar & Timeline Roster Table */}
       <div className="bg-card border border-border rounded-2xl p-6 shadow-xl card-noise space-y-5">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div>
@@ -301,8 +278,8 @@ export function LiveRosterTable() {
             <input
               id="roster-date"
               type="date"
-              value={workDate}
-              onChange={(e) => setWorkDate(e.target.value)}
+              value={effectiveWorkDate}
+              onChange={(e) => setExplicitDate(e.target.value || null)}
               className="w-full rounded-xl bg-secondary border border-border px-3 py-2 text-xs font-mono text-foreground"
             />
           </div>
@@ -409,7 +386,7 @@ export function LiveRosterTable() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Name, email, or EMP ID..."
+                placeholder="Alias, name, email, or EMP ID..."
                 className="w-full rounded-xl bg-secondary border border-border pl-8 pr-3 py-2 text-xs text-foreground"
               />
             </div>
@@ -426,7 +403,7 @@ export function LiveRosterTable() {
               { id: 'ANOMALY_STALE', label: 'Stale' },
               { id: 'LATE', label: 'Late' },
               { id: 'ON_LEAVE', label: 'On Leave' },
-              { id: 'OFFLINE', label: 'Offline' },
+              { id: 'OFFLINE', label: 'Absent' },
             ] as const
           ).map((pill) => (
             <button
@@ -470,140 +447,161 @@ export function LiveRosterTable() {
           </div>
         ) : roster.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground font-serif">
-            No employees match the selected filters for {workDate}.
+            No employees match the selected filters for {effectiveWorkDate || 'this operational date'}.
           </div>
         ) : (
-          <div className="space-y-3">
-            {roster.map((entry) => {
-              const badge = getLiveBadge(entry);
-              const isExpanded = Boolean(expandedBreaks[entry.user.id]);
-              return (
-                <div
-                  key={entry.user.id}
-                  className={`bg-secondary border rounded-xl p-4 space-y-3 ${
-                    entry.liveState === 'ANOMALY_STALE'
-                      ? 'border-rose-500/50'
-                      : 'border-border'
-                  }`}
-                >
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-foreground font-serif">
-                          {entry.user.name}
-                        </span>
-                        {entry.user.empId && (
-                          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-card border border-border text-muted-foreground">
-                            {entry.user.empId}
-                          </span>
-                        )}
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-[#ffd700] border border-amber-400/60">
-                          {entry.user.role.code}
-                        </span>
-                        <span
-                          className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${badge.className}`}
-                        >
-                          {badge.label}
-                        </span>
-                        {entry.attendance?.isLate && (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 border border-amber-600/30 dark:bg-amber-500/20 dark:text-amber-400 dark:border-amber-500/30">
-                            Late +{entry.attendance.lateMinutes}m
-                          </span>
-                        )}
-                        {entry.attendance?.isRegularized && (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
-                            Regularized
-                          </span>
-                        )}
-                      </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground font-serif">
+                  <th className="py-3 pr-2 w-1 whitespace-nowrap">Alias</th>
+                  <th className="py-3 px-2 w-1 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-3 min-w-[300px] w-full">Shift Timeline</th>
+                  <th className="py-3 px-2 w-1 whitespace-nowrap">Work Time</th>
+                  <th className="py-3 px-2 w-1 whitespace-nowrap text-center">Breaks</th>
+                  <th className="py-3 px-2 w-1 whitespace-nowrap">Break Time</th>
+                  <th className="py-3 pl-2 w-1 whitespace-nowrap text-center">Regularize</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/70 text-xs">
+                {roster.map((entry) => {
+                  const displayAlias = entry.user.alias || entry.user.name;
+                  const badge = getLiveBadge(entry);
+                  const { breakCount, totalBreakSeconds } = computeBreakMetrics(entry, nowMs);
+                  const workSeconds = computeWorkSeconds(entry, totalBreakSeconds, nowMs);
+                  const shiftInfo = entry.assignedShift
+                    ? {
+                        startTime: entry.assignedShift.startTime,
+                        durationMins:
+                          (entry.assignedShift as { durationMins?: number }).durationMins ?? 540,
+                      }
+                    : null;
 
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground font-mono">
-                        <span>
-                          Shift: {entry.assignedShift ? entry.assignedShift.displayName : 'Unassigned'}
-                        </span>
-                        <span>In: {formatISTTime(entry.attendance?.firstPunchIn)}</span>
-                        <span>Out: {formatISTTime(entry.attendance?.lastPunchOut)}</span>
-                        <span>Break: {entry.attendance?.totalBreakMinutes ?? 0}m</span>
-                        <span>Net: {entry.attendance?.netWorkMinutes ?? 0}m</span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {entry.breaks.length > 0 && (
+                  return (
+                    <tr
+                      key={entry.user.id}
+                      className="hover:bg-secondary/40 transition-colors"
+                    >
+                      {/* Alias (Clickable -> Monthly Calendar Modal) */}
+                      <td className="py-3 pr-2 align-middle whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() =>
-                            setExpandedBreaks((prev) => ({
-                              ...prev,
-                              [entry.user.id]: !prev[entry.user.id],
-                            }))
+                            setCalendarEmployee({
+                              userId: entry.user.id,
+                              alias: displayAlias,
+                              name: entry.user.name,
+                              roleCode: entry.user.role.code,
+                            })
                           }
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-card border border-border text-foreground hover:border-[#ffd700]/40 cursor-pointer"
+                          aria-label={`View calendar for ${displayAlias}`}
+                          className="group inline-flex items-center gap-1.5 font-bold text-sm text-foreground hover:text-amber-700 dark:hover:text-[#ffd700] transition cursor-pointer text-left"
                         >
-                          <Coffee className="w-3.5 h-3.5 text-amber-700 dark:text-[#ffd700]" />
-                          <span>View Breaks ({entry.breaks.length})</span>
-                          {isExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          )}
+                          <CalendarDays className="w-3.5 h-3.5 text-muted-foreground group-hover:text-amber-600 dark:group-hover:text-[#ffd700] shrink-0" />
+                          <span>{displayAlias}</span>
                         </button>
-                      )}
-
-                      {entry.auditLogCount > 0 && entry.attendance?.id && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenAuditLogs(entry)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-card border border-border text-indigo-400 hover:border-indigo-400/50 cursor-pointer"
-                        >
-                          <History className="w-3.5 h-3.5" />
-                          <span>Audit ({entry.auditLogCount})</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => setEditingEntry(entry)}
-                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-zinc-900 text-[#ffd700] border border-amber-400/60 hover:bg-zinc-800 cursor-pointer font-serif"
-                      >
-                        <FileEdit className="w-3.5 h-3.5" />
-                        <span>Regularize</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Inline Break Drawer */}
-                  {isExpanded && entry.breaks.length > 0 && (
-                    <div className="border-t border-border pt-3 space-y-1.5">
-                      {entry.breaks.map((brk, idx) => (
-                        <div
-                          key={brk.id}
-                          className="flex items-center justify-between text-xs font-mono bg-card border border-border rounded-lg px-3 py-2"
-                        >
-                          <span className="font-semibold text-foreground">Break #{idx + 1}</span>
-                          <span className="text-muted-foreground">
-                            {formatISTTime(brk.breakStart)} →{' '}
-                            {brk.breakEnd ? formatISTTime(brk.breakEnd) : 'Active'}
-                          </span>
-                          <span className="text-amber-700 dark:text-[#ffd700] font-semibold">
-                            {brk.breakEnd ? `${brk.durationMinutes}m` : 'In Progress'}
-                          </span>
+                        <div className="text-[11px] text-muted-foreground pl-5">
+                          {entry.assignedShift?.displayName ?? 'Manual / Unshifted'}
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                      </td>
+
+                      {/* Status + Flags */}
+                      <td className="py-3 px-2 align-middle whitespace-nowrap">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                          {entry.attendance?.isLate && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-500/15 text-orange-600 dark:text-orange-400 border border-orange-500/30">
+                              Late ({entry.attendance.lateMinutes}m)
+                            </span>
+                          )}
+                          {entry.attendance?.isRegularized && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-[#ffd700] border border-amber-500/30">
+                              Regularized
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Timeline Bar */}
+                      <td className="py-3 px-3 align-middle w-full">
+                        <ShiftTimelineBar
+                          compact
+                          firstPunchIn={entry.attendance?.firstPunchIn}
+                          lastPunchOut={entry.attendance?.lastPunchOut}
+                          status={entry.attendance?.status}
+                          breaks={entry.breaks}
+                          shift={shiftInfo}
+                          workDate={effectiveWorkDate}
+                          nowMs={nowMs}
+                          placeholder={badge.label}
+                        />
+                      </td>
+
+                      {/* Work Time */}
+                      <td className="py-3 px-2 align-middle font-mono font-semibold text-foreground whitespace-nowrap tabular-nums">
+                        {formatSecondsAsDuration(workSeconds)}
+                      </td>
+
+                      {/* Total Breaks */}
+                      <td className="py-3 px-2 align-middle font-mono text-foreground whitespace-nowrap text-center">
+                        {breakCount}
+                      </td>
+
+                      {/* Break Time */}
+                      <td className="py-3 px-2 align-middle font-mono text-muted-foreground whitespace-nowrap tabular-nums">
+                        {formatSecondsAsDuration(totalBreakSeconds)}
+                      </td>
+
+                      {/* Regularize (Icon-only for compact column) */}
+                      <td className="py-3 pl-2 align-middle text-center whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditingEntry(entry)}
+                            aria-label={`Regularize attendance for ${displayAlias}`}
+                            title="Regularize attendance"
+                            className="inline-flex items-center justify-center p-1.5 rounded-lg bg-secondary hover:bg-amber-500/15 border border-border hover:border-amber-500/40 text-amber-600 dark:text-[#ffd700] transition cursor-pointer"
+                          >
+                            <FileEdit className="w-4 h-4" />
+                          </button>
+
+                          {entry.auditLogCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAuditLogs(entry)}
+                              aria-label={`View audit logs for ${displayAlias} (${entry.auditLogCount})`}
+                              title={`Audit Logs (${entry.auditLogCount})`}
+                              className="inline-flex items-center justify-center p-1.5 rounded-lg bg-secondary hover:bg-secondary/80 border border-border text-muted-foreground hover:text-foreground transition cursor-pointer"
+                            >
+                              <History className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
+
+      {/* Employee Monthly Calendar Read-Only Modal */}
+      <EmployeeCalendarModal
+        employee={calendarEmployee}
+        onClose={() => setCalendarEmployee(null)}
+      />
 
       {/* Regularization Modal */}
       {editingEntry && (
         <AttendanceEditModal
           entry={editingEntry}
-          workDate={workDate}
+          workDate={effectiveWorkDate}
           onClose={() => setEditingEntry(null)}
           onRegularized={fetchRoster}
         />
@@ -650,7 +648,8 @@ export function LiveRosterTable() {
                       </span>
                     </div>
                     <p className="text-foreground/90">
-                      <strong className="text-amber-700 dark:text-[#ffd700]">Reason:</strong> {log.reason}
+                      <strong className="text-amber-700 dark:text-[#ffd700]">Reason:</strong>{' '}
+                      {log.reason}
                     </p>
                     <div className="font-mono text-[11px] text-muted-foreground">
                       Status: {String(log.previousValues?.status ?? 'NONE')} →{' '}
@@ -668,4 +667,3 @@ export function LiveRosterTable() {
     </div>
   );
 }
-

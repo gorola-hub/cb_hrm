@@ -5,7 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useTheme } from '@/components/providers/ThemeProvider';
-import { Bell, ExternalLink, Loader2 } from 'lucide-react';
+import { Bell, ExternalLink, FileCheck2, Loader2 } from 'lucide-react';
 import { UserAvatarDropdown } from './UserAvatarDropdown';
 import { EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
 
@@ -26,6 +26,7 @@ interface NavbarUser {
 interface NavbarProps {
   user: NavbarUser;
   initialPendingLeaveCount?: number;
+  initialPendingRegularizationCount?: number;
 }
 
 const emptySubscribe = () => () => {};
@@ -60,10 +61,17 @@ export function BrandLogo() {
   );
 }
 
-export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
+export function Navbar({
+  user,
+  initialPendingLeaveCount,
+  initialPendingRegularizationCount,
+}: NavbarProps) {
   const pathname = usePathname();
   const [isOpeningCrm, setIsOpeningCrm] = useState(false);
   const [pendingLeaveCount, setPendingLeaveCount] = useState(initialPendingLeaveCount ?? 0);
+  const [pendingRegularizationCount, setPendingRegularizationCount] = useState(
+    initialPendingRegularizationCount ?? 0
+  );
   const isAdmin = user.role?.code === 'ADMIN';
   const canApplyLeave = !EXCLUDED_LEAVE_APPLICANT_ROLES.includes(
     (user.role?.code?.toUpperCase() ?? '') as (typeof EXCLUDED_LEAVE_APPLICANT_ROLES)[number]
@@ -84,28 +92,48 @@ export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
       }
     };
 
+    const refreshPendingRegularizations = async () => {
+      try {
+        const res = await fetch('/api/admin/regularizations?status=PENDING', {
+          cache: 'no-store',
+        });
+        const json = await res.json();
+        if (res.ok && json.success && json.data) {
+          setPendingRegularizationCount(json.data.pendingCount ?? 0);
+        }
+      } catch {
+        // Ignore transient network failures
+      }
+    };
+
     if (initialPendingLeaveCount === undefined) {
       refreshPendingCount();
+    }
+    if (initialPendingRegularizationCount === undefined) {
+      refreshPendingRegularizations();
     }
 
     const silentRefresh = () => {
       if (document.visibilityState === 'visible') {
         refreshPendingCount();
+        refreshPendingRegularizations();
       }
     };
 
     window.addEventListener('hrm:leaves-updated', refreshPendingCount);
+    window.addEventListener('hrm:regularizations-updated', refreshPendingRegularizations);
     window.addEventListener('focus', silentRefresh);
     document.addEventListener('visibilitychange', silentRefresh);
     const interval = setInterval(silentRefresh, 15000);
 
     return () => {
       window.removeEventListener('hrm:leaves-updated', refreshPendingCount);
+      window.removeEventListener('hrm:regularizations-updated', refreshPendingRegularizations);
       window.removeEventListener('focus', silentRefresh);
       document.removeEventListener('visibilitychange', silentRefresh);
       clearInterval(interval);
     };
-  }, [isAdmin, initialPendingLeaveCount]);
+  }, [isAdmin, initialPendingLeaveCount, initialPendingRegularizationCount]);
 
   const handleOpenCrm = async () => {
     if (isOpeningCrm) return;
@@ -199,6 +227,25 @@ export function Navbar({ user, initialPendingLeaveCount }: NavbarProps) {
                     className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ffd700] text-zinc-950"
                   >
                     {pendingLeaveCount}
+                  </span>
+                )}
+              </Link>
+              <Link
+                href="/admin/regularizations"
+                className={`relative flex items-center gap-1.5 px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
+                  pathname === '/admin/regularizations'
+                    ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                    : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
+                }`}
+              >
+                <FileCheck2 className="w-3.5 h-3.5" />
+                <span>Regularizations</span>
+                {pendingRegularizationCount > 0 && (
+                  <span
+                    aria-label={`${pendingRegularizationCount} pending regularization requests`}
+                    className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ffd700] text-zinc-950"
+                  >
+                    {pendingRegularizationCount}
                   </span>
                 )}
               </Link>

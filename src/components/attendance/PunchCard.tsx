@@ -2,6 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import {
+  computeSpanSeconds,
+  formatSecondsAsDuration,
+  sumBreakDurationSeconds,
+} from '@/lib/dateUtils';
+import {
   Play,
   Coffee,
   CheckCircle2,
@@ -328,7 +333,7 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
           <AlertCircle className="w-4 h-4 shrink-0 text-amber-700 dark:text-[#ffd700] mt-0.5" />
           <span>
             Your previous shift from <strong className="font-mono">{staleNoticeWorkDate}</strong>{' '}
-            exceeded 16 hours without punching out and has been flagged as stale for admin
+            exceeded 3 hours past shift end without punching out and has been flagged as stale for
             regularization. You can punch in for today&apos;s shift below.
           </span>
         </div>
@@ -389,8 +394,12 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
 
             <div className="bg-secondary border border-border rounded-xl p-4">
               <div className="text-xs text-muted-foreground font-serif">Total Breaks Taken</div>
-              <div className="text-xl font-bold font-mono text-foreground mt-1">
-                {attendance?.totalBreakMinutes || 0} mins
+              <div className="text-xl font-bold font-mono text-foreground mt-1 tabular-nums">
+                {formatSecondsAsDuration(
+                  attendance?.breaks?.some((b) => b.breakEnd !== null)
+                    ? sumBreakDurationSeconds(attendance.breaks.filter((b) => b.breakEnd !== null))
+                    : (attendance?.totalBreakMinutes || 0) * 60
+                )}
               </div>
               <div className="text-xs text-muted-foreground mt-1 font-serif">
                 {attendance?.breaks?.length || 0} break session(s)
@@ -508,14 +517,24 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
             <div className="bg-secondary border border-border rounded-xl p-3">
               <div className="text-xs text-muted-foreground font-serif">Gross Elapsed</div>
               <div className="text-base font-bold font-mono text-foreground mt-1">
-                {(attendance.grossMinutes / 60).toFixed(1)}h ({attendance.grossMinutes}m)
+                {formatSecondsAsDuration(
+                  computeSpanSeconds(
+                    attendance.firstPunchIn,
+                    attendance.lastPunchOut,
+                    attendance.grossMinutes
+                  )
+                )}
               </div>
             </div>
 
             <div className="bg-secondary border border-border rounded-xl p-3">
               <div className="text-xs text-muted-foreground font-serif">Total Breaks</div>
               <div className="text-base font-bold font-mono text-foreground mt-1">
-                {attendance.totalBreakMinutes} mins
+                {formatSecondsAsDuration(
+                  attendance.breaks?.length
+                    ? sumBreakDurationSeconds(attendance.breaks)
+                    : attendance.totalBreakMinutes * 60
+                )}
               </div>
             </div>
 
@@ -552,7 +571,19 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
               <span>
                 Net Working Time:{' '}
                 <strong className="text-foreground font-mono">
-                  {(attendance.netWorkMinutes / 60).toFixed(1)} hours ({attendance.netWorkMinutes} mins)
+                  {formatSecondsAsDuration(
+                    Math.max(
+                      0,
+                      computeSpanSeconds(
+                        attendance.firstPunchIn,
+                        attendance.lastPunchOut,
+                        attendance.grossMinutes
+                      ) -
+                        (attendance.breaks?.length
+                          ? sumBreakDurationSeconds(attendance.breaks)
+                          : attendance.totalBreakMinutes * 60)
+                    )
+                  )}
                 </strong>
               </span>
             </div>

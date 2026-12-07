@@ -11,11 +11,12 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./src/tests/setup.ts'],
+    globalSetup: ['./src/tests/globalSetup.ts'],
     pool: 'forks',
     fileParallelism: false,
     testTimeout: 15000,
     env: {
-      DATABASE_URL: process.env.DATABASE_URL || 'postgresql://cb_user:cb_password@127.0.0.1:5432/cb_crm',
+      DATABASE_URL: process.env.DATABASE_URL || 'postgresql://cb_user:cb_password@127.0.0.1:5432/cb_hrm_test',
     },
   },
   resolve: {

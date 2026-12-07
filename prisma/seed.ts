@@ -254,7 +254,7 @@ async function main() {
         })),
       });
       console.log(
-        `  ✓ Assigned default ${defaultShift.code} to ${unassignedActiveUsers.length} unassigned BROKER/ADMIN user(s).`
+        `  ✓ Assigned default ${defaultShift.code} to ${unassignedActiveUsers.length} unassigned BROKER user(s).`
       );
     }
   }

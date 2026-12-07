@@ -115,7 +115,7 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
       },
     });
 
-    const result = await markStaleShifts(referenceTime);
+    const result = await markStaleShifts(referenceTime, [brokerId, adminId]);
     expect(result.markedCount).toBe(1);
     expect(result.markedIds).toContain(staleRec.id);
 
@@ -163,6 +163,7 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
     const allRoster = await getLiveRoster({
       date: workDate,
       referenceTime: new Date('2026-11-26T15:00:00.000Z'),
+      userScopeIds: [brokerId, broker2Id],
     });
 
     expect(allRoster.workDate).toBe(workDate);
@@ -180,6 +181,7 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
       date: workDate,
       status: 'ON_BREAK',
       referenceTime: new Date('2026-11-26T15:00:00.000Z'),
+      userScopeIds: [brokerId, broker2Id],
     });
     expect(onBreakFiltered.roster.every((r) => r.liveState === 'ON_BREAK')).toBe(true);
     expect(onBreakFiltered.roster.some((r) => r.user.id === brokerId)).toBe(true);
@@ -189,6 +191,7 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
       date: workDate,
       search: 'broker@capitalbridgelogistics.com',
       referenceTime: new Date('2026-11-26T15:00:00.000Z'),
+      userScopeIds: [brokerId, broker2Id],
     });
     expect(searchFiltered.roster).toHaveLength(1);
     expect(searchFiltered.roster[0].user.id).toBe(brokerId);

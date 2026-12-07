@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireAttendanceParticipantUser } from '@/lib/apiHelpers';
 import { getMonthlyAttendance } from '@/service/attendance.service';
 import { getISTDateString } from '@/lib/dateUtils';
 
@@ -7,19 +7,8 @@ const MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export async function GET(request: Request) {
   try {
-    const session = await auth();
-    if (!session?.user?.id) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: 'AUTH_UNAUTHORIZED',
-            message: 'You must be signed in to view attendance records.',
-          },
-        },
-        { status: 401 }
-      );
-    }
+    const { user, response } = await requireAttendanceParticipantUser();
+    if (response || !user) return response!;
 
     const { searchParams } = new URL(request.url);
     const monthParam = searchParams.get('month') || getISTDateString().slice(0, 7);
@@ -37,7 +26,7 @@ export async function GET(request: Request) {
       );
     }
 
-    const data = await getMonthlyAttendance(session.user.id, monthParam);
+    const data = await getMonthlyAttendance(user.id, monthParam);
 
     return NextResponse.json(
       {

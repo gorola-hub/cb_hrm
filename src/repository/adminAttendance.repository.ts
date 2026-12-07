@@ -1,8 +1,8 @@
 import { prisma } from '@/lib/prisma';
 import {
+  ALLOWED_ATTENDANCE_ROLES,
   DEFAULT_SHIFT_CODE,
   DEFAULT_SHIFT_ELIGIBLE_ROLES,
-  EXCLUDED_ROSTER_ROLES,
   EXCLUDED_SHIFT_ASSIGNMENT_ROLES,
 } from '@/lib/constants';
 import { AttendanceStatus, Prisma } from '@prisma/client';
@@ -17,19 +17,65 @@ const attendanceWithRelations = {
   },
 };
 
-export async function findStaleInProgressRecords(cutoffUtc: Date) {
+export async function findOpenInProgressRecordsForStaleCheck(userIds?: string[]) {
   return prisma.attendanceRecord.findMany({
     where: {
       status: 'IN_PROGRESS',
       lastPunchOut: null,
-      firstPunchIn: {
-        lt: cutoffUtc,
-      },
+      ...(userIds && userIds.length > 0 ? { userId: { in: userIds } } : {}),
     },
     select: {
       id: true,
+      workDate: true,
+      firstPunchIn: true,
+      shift: {
+        select: {
+          startTime: true,
+          durationMins: true,
+        },
+      },
     },
   });
+}
+
+export async function hasAttendanceRecordsForDate(
+  workDate: string,
+  userIds?: string[]
+): Promise<boolean> {
+  const count = await prisma.attendanceRecord.count({
+    where: {
+      workDate,
+      ...(userIds && userIds.length > 0 ? { userId: { in: userIds } } : {}),
+      user: {
+        role: {
+          code: { in: [...ALLOWED_ATTENDANCE_ROLES] },
+        },
+      },
+    },
+  });
+  return count > 0;
+}
+
+export async function findLatestActiveOpenWorkDate(
+  beforeWorkDate: string,
+  userIds?: string[]
+): Promise<string | null> {
+  const rec = await prisma.attendanceRecord.findFirst({
+    where: {
+      status: 'IN_PROGRESS',
+      lastPunchOut: null,
+      workDate: { lt: beforeWorkDate },
+      ...(userIds && userIds.length > 0 ? { userId: { in: userIds } } : {}),
+      user: {
+        role: {
+          code: { in: [...ALLOWED_ATTENDANCE_ROLES] },
+        },
+      },
+    },
+    orderBy: { workDate: 'desc' },
+    select: { workDate: true },
+  });
+  return rec?.workDate ?? null;
 }
 
 export async function markRecordsAsStale(ids: string[]) {
@@ -55,7 +101,7 @@ export async function findRosterSnapshotForDate(workDate: string) {
       where: {
         isActive: true,
         role: {
-          code: { notIn: [...EXCLUDED_ROSTER_ROLES] },
+          code: { in: [...ALLOWED_ATTENDANCE_ROLES] },
         },
       },
       select: {
@@ -91,7 +137,7 @@ export async function findRosterSnapshotForDate(workDate: string) {
     }),
     prisma.role.findMany({
       where: {
-        code: { notIn: [...EXCLUDED_ROSTER_ROLES] },
+        code: { in: [...ALLOWED_ATTENDANCE_ROLES] },
       },
       select: { code: true, name: true },
       orderBy: { name: 'asc' },
@@ -171,11 +217,17 @@ export async function findAssignedShiftForUserDate(userId: string, workDate: str
 export async function findUserSummaryById(userId: string) {
   return prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, name: true, email: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      alias: true,
+      role: { select: { code: true, name: true } },
+    },
   });
 }
 
-export async function regularizeAttendanceInTransaction(params: {
+export interface RegularizeAttendanceTxParams {
   existingRecordId?: string;
   userId: string;
   shiftId: string | null;
@@ -192,104 +244,111 @@ export async function regularizeAttendanceInTransaction(params: {
   previousValues: Prisma.InputJsonValue;
   reason: string;
   closeOpenBreaksAt?: Date | null;
-}) {
-  return prisma.$transaction(async (tx) => {
-    const finalBreakMinutes = params.totalBreakMinutes;
+}
 
-    if (params.existingRecordId && params.closeOpenBreaksAt) {
-      const openBreaks = await tx.breakRecord.findMany({
-        where: {
-          attendanceRecordId: params.existingRecordId,
-          breakEnd: null,
-        },
-      });
+export async function applyRegularizationTx(
+  tx: Prisma.TransactionClient,
+  params: RegularizeAttendanceTxParams
+) {
+  const finalBreakMinutes = params.totalBreakMinutes;
 
-      for (const brk of openBreaks) {
-        const duration = Math.max(
-          0,
-          Math.round((params.closeOpenBreaksAt.getTime() - brk.breakStart.getTime()) / 60000)
-        );
-        await tx.breakRecord.update({
-          where: { id: brk.id },
-          data: {
-            breakEnd: params.closeOpenBreaksAt,
-            durationMinutes: duration,
-          },
-        });
-      }
-    }
-
-    const finalNetMinutes =
-      params.lastPunchOut !== null
-        ? Math.max(0, params.grossMinutes - finalBreakMinutes)
-        : 0;
-
-    const record = params.existingRecordId
-      ? await tx.attendanceRecord.update({
-          where: { id: params.existingRecordId },
-          data: {
-            shiftId: params.shiftId,
-            firstPunchIn: params.firstPunchIn,
-            lastPunchOut: params.lastPunchOut,
-            grossMinutes: params.grossMinutes,
-            totalBreakMinutes: finalBreakMinutes,
-            netWorkMinutes: finalNetMinutes,
-            isLate: params.isLate,
-            lateMinutes: params.lateMinutes,
-            status: params.status,
-            isRegularized: true,
-          },
-          include: attendanceWithRelations,
-        })
-      : await tx.attendanceRecord.create({
-          data: {
-            userId: params.userId,
-            shiftId: params.shiftId,
-            workDate: params.workDate,
-            firstPunchIn: params.firstPunchIn,
-            lastPunchOut: params.lastPunchOut,
-            grossMinutes: params.grossMinutes,
-            totalBreakMinutes: finalBreakMinutes,
-            netWorkMinutes: finalNetMinutes,
-            isLate: params.isLate,
-            lateMinutes: params.lateMinutes,
-            status: params.status,
-            isRegularized: true,
-          },
-          include: attendanceWithRelations,
-        });
-
-    const newValues: Prisma.InputJsonValue = {
-      id: record.id,
-      workDate: record.workDate,
-      firstPunchIn: record.firstPunchIn.toISOString(),
-      lastPunchOut: record.lastPunchOut ? record.lastPunchOut.toISOString() : null,
-      grossMinutes: record.grossMinutes,
-      totalBreakMinutes: record.totalBreakMinutes,
-      netWorkMinutes: record.netWorkMinutes,
-      isLate: record.isLate,
-      lateMinutes: record.lateMinutes,
-      status: record.status,
-      isRegularized: record.isRegularized,
-    };
-
-    const auditLog = await tx.attendanceAuditLog.create({
-      data: {
-        attendanceRecordId: record.id,
-        adminId: params.adminId,
-        previousValues: params.previousValues,
-        newValues,
-        reason: params.reason,
-      },
-      include: {
-        admin: {
-          select: { id: true, name: true, email: true },
-        },
+  if (params.existingRecordId && params.closeOpenBreaksAt) {
+    const openBreaks = await tx.breakRecord.findMany({
+      where: {
+        attendanceRecordId: params.existingRecordId,
+        breakEnd: null,
       },
     });
 
-    return { record, auditLog };
+    for (const brk of openBreaks) {
+      const duration = Math.max(
+        0,
+        Math.round((params.closeOpenBreaksAt.getTime() - brk.breakStart.getTime()) / 60000)
+      );
+      await tx.breakRecord.update({
+        where: { id: brk.id },
+        data: {
+          breakEnd: params.closeOpenBreaksAt,
+          durationMinutes: duration,
+        },
+      });
+    }
+  }
+
+  const finalNetMinutes =
+    params.lastPunchOut !== null
+      ? Math.max(0, params.grossMinutes - finalBreakMinutes)
+      : 0;
+
+  const record = params.existingRecordId
+    ? await tx.attendanceRecord.update({
+        where: { id: params.existingRecordId },
+        data: {
+          shiftId: params.shiftId,
+          firstPunchIn: params.firstPunchIn,
+          lastPunchOut: params.lastPunchOut,
+          grossMinutes: params.grossMinutes,
+          totalBreakMinutes: finalBreakMinutes,
+          netWorkMinutes: finalNetMinutes,
+          isLate: params.isLate,
+          lateMinutes: params.lateMinutes,
+          status: params.status,
+          isRegularized: true,
+        },
+        include: attendanceWithRelations,
+      })
+    : await tx.attendanceRecord.create({
+        data: {
+          userId: params.userId,
+          shiftId: params.shiftId,
+          workDate: params.workDate,
+          firstPunchIn: params.firstPunchIn,
+          lastPunchOut: params.lastPunchOut,
+          grossMinutes: params.grossMinutes,
+          totalBreakMinutes: finalBreakMinutes,
+          netWorkMinutes: finalNetMinutes,
+          isLate: params.isLate,
+          lateMinutes: params.lateMinutes,
+          status: params.status,
+          isRegularized: true,
+        },
+        include: attendanceWithRelations,
+      });
+
+  const newValues: Prisma.InputJsonValue = {
+    id: record.id,
+    workDate: record.workDate,
+    firstPunchIn: record.firstPunchIn.toISOString(),
+    lastPunchOut: record.lastPunchOut ? record.lastPunchOut.toISOString() : null,
+    grossMinutes: record.grossMinutes,
+    totalBreakMinutes: record.totalBreakMinutes,
+    netWorkMinutes: record.netWorkMinutes,
+    isLate: record.isLate,
+    lateMinutes: record.lateMinutes,
+    status: record.status,
+    isRegularized: record.isRegularized,
+  };
+
+  const auditLog = await tx.attendanceAuditLog.create({
+    data: {
+      attendanceRecordId: record.id,
+      adminId: params.adminId,
+      previousValues: params.previousValues,
+      newValues,
+      reason: params.reason,
+    },
+    include: {
+      admin: {
+        select: { id: true, name: true, email: true },
+      },
+    },
   });
+
+  return { record, auditLog };
+}
+
+export async function regularizeAttendanceInTransaction(params: RegularizeAttendanceTxParams) {
+  return prisma.$transaction((tx) => applyRegularizationTx(tx, params));
 }
 
 export async function findAuditLogsByAttendanceId(attendanceRecordId: string) {

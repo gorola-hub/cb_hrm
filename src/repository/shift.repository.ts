@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import {
+  ALLOWED_ATTENDANCE_ROLES,
   DEFAULT_SHIFT_CODE,
   DEFAULT_SHIFT_EFFECTIVE_FROM,
   DEFAULT_SHIFT_ELIGIBLE_ROLES,
@@ -38,7 +39,7 @@ export async function findAllShiftsWithCounts() {
               OR: [{ effectiveTo: null }, { effectiveTo: { gte: now } }],
               user: {
                 role: {
-                  code: { notIn: [...EXCLUDED_SHIFT_ASSIGNMENT_ROLES] },
+                  code: { in: [...ALLOWED_ATTENDANCE_ROLES] },
                 },
               },
             },
@@ -113,7 +114,7 @@ export async function findEmployeeShiftAssignments(filters?: {
       ...(filters?.shiftId ? { shiftId: filters.shiftId } : {}),
       user: {
         role: {
-          code: { notIn: [...EXCLUDED_SHIFT_ASSIGNMENT_ROLES] },
+          code: { in: [...ALLOWED_ATTENDANCE_ROLES] },
         },
       },
     },
@@ -127,7 +128,7 @@ export async function findActiveEmployeesForShifts() {
     where: {
       isActive: true,
       role: {
-        code: { notIn: [...EXCLUDED_SHIFT_ASSIGNMENT_ROLES] },
+        code: { in: [...ALLOWED_ATTENDANCE_ROLES] },
       },
     },
     select: {

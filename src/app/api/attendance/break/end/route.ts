@@ -1,22 +1,11 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireAttendanceParticipantUser } from '@/lib/apiHelpers';
 import { endBreak } from '@/service/break.service';
 
 export async function POST(req?: Request) {
   try {
-    const session = await auth();
-    if (!session?.user?.id) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: 'AUTH_UNAUTHORIZED',
-            message: 'You must be signed in to end a break.',
-          },
-        },
-        { status: 401 }
-      );
-    }
+    const { user, response } = await requireAttendanceParticipantUser();
+    if (response || !user) return response!;
 
     let resumeTime: Date | undefined;
     if (req && process.env.NODE_ENV !== 'production') {
@@ -30,7 +19,7 @@ export async function POST(req?: Request) {
       }
     }
 
-    const result = await endBreak(session.user.id, resumeTime);
+    const result = await endBreak(user.id, resumeTime);
     if (!result.success) {
       return NextResponse.json(result, { status: 400 });
     }

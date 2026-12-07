@@ -1,22 +1,11 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireAttendanceParticipantUser } from '@/lib/apiHelpers';
 import { punchOut } from '@/service/attendance.service';
 
 export async function POST(req?: Request) {
   try {
-    const session = await auth();
-    if (!session?.user?.id) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: 'AUTH_UNAUTHORIZED',
-            message: 'You must be signed in to record attendance.',
-          },
-        },
-        { status: 401 }
-      );
-    }
+    const { user, response } = await requireAttendanceParticipantUser();
+    if (response || !user) return response!;
 
     let punchTime: Date | undefined;
     if (req && process.env.NODE_ENV !== 'production') {
@@ -30,7 +19,7 @@ export async function POST(req?: Request) {
       }
     }
 
-    const result = await punchOut(session.user.id, punchTime);
+    const result = await punchOut(user.id, punchTime);
     if (!result.success) {
       return NextResponse.json(result, { status: 400 });
     }

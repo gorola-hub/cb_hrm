@@ -4,7 +4,7 @@ import { POST as punchOutHandler } from '@/app/api/attendance/punch-out/route';
 import { GET as todayHandler } from '@/app/api/attendance/today/route';
 import { prisma } from '@/lib/prisma';
 
-let mockUser: { id: string; email: string } | null = null;
+let mockUser: { id: string; email: string; role: { code: string; name: string } } | null = null;
 
 vi.mock('@/lib/auth', () => ({
   auth: () => Promise.resolve(mockUser ? { user: mockUser } : null),
@@ -31,7 +31,7 @@ describe('Attendance API Routes Integration', () => {
     });
     if (!broker) throw new Error('Broker not found');
     brokerId = broker.id;
-    mockUser = { id: brokerId, email: broker.email };
+    mockUser = { id: brokerId, email: broker.email, role: { code: 'BROKER', name: 'Broker' } };
 
     await prisma.breakRecord.deleteMany({
       where: { attendanceRecord: { userId: brokerId } },

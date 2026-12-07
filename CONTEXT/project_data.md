@@ -47,12 +47,12 @@ Capital Bridge operations run night shifts aligned with US freight brokerage tra
 #### Master Shift Catalog
 | Shift Code | Display Name | Scheduled Start (IST) | Scheduled End (IST) | Standard Duration |
 |---|---|---|---|---|
-| `SHIFT_1700` | 17:00 - 01:30 IST | 17:00 | 01:30 (+1 day) | 8.5 hours (510 mins) |
-| `SHIFT_1730` | 17:30 - 02:00 IST | 17:30 | 02:00 (+1 day) | 8.5 hours (510 mins) |
-| `SHIFT_1800` | 18:00 - 02:30 IST | 18:00 | 02:30 (+1 day) | 8.5 hours (510 mins) |
-| `SHIFT_1830` | 18:30 - 03:00 IST | 18:30 | 03:00 (+1 day) | 8.5 hours (510 mins) |
-| `SHIFT_1900` | 19:00 - 03:30 IST | 19:00 | 03:30 (+1 day) | 8.5 hours (510 mins) |
-| `SHIFT_1930` | 19:30 - 04:00 IST | 19:30 | 04:00 (+1 day) | 8.5 hours (510 mins) |
+| `SHIFT_1700` | 17:00 - 02:00 IST | 17:00 | 02:00 (+1 day) | 9.0 hours (540 mins) |
+| `SHIFT_1730` | 17:30 - 02:30 IST | 17:30 | 02:30 (+1 day) | 9.0 hours (540 mins) |
+| `SHIFT_1800` | 18:00 - 03:00 IST | 18:00 | 03:00 (+1 day) | 9.0 hours (540 mins) |
+| `SHIFT_1830` | 18:30 - 03:30 IST | 18:30 | 03:30 (+1 day) | 9.0 hours (540 mins) |
+| `SHIFT_1900` | 19:00 - 04:00 IST | 19:00 | 04:00 (+1 day) | 9.0 hours (540 mins) |
+| `SHIFT_1930` | 19:30 - 04:30 IST | 19:30 | 04:30 (+1 day) | 9.0 hours (540 mins) |
 
 #### Rule BR-IST-001: Calendar Date Anchoring (`workDate`)
 - A shift's `workDate` is permanently bound to the **calendar date in IST** when the employee first punches in.
@@ -70,8 +70,17 @@ Capital Bridge operations run night shifts aligned with US freight brokerage tra
 - If `firstPunchIn` occurs $\le (\text{shiftStartTime} + 15\text{ minutes})$, the shift is on time (`isLate = false`, `lateMinutes = 0`).
 - If `firstPunchIn` occurs $> (\text{shiftStartTime} + 15\text{ minutes})$, the record is tagged `isLate = true`, and `lateMinutes` records the exact tardiness beyond scheduled start.
 
-#### Rule BR-IST-004: Stale Shift Safeguard (Forgotten Punch-Out)
-- If an attendance record remains in `IN_PROGRESS` or `ON_BREAK` for greater than **16 continuous hours** from `firstPunchIn`, the system automatically marks it as `ANOMALY_STALE` and flags it for Admin Regularization. The live timer stops accumulating automatically to avoid corrupting payroll records.
+#### Rule BR-IST-004: Dynamic Per-Shift Stale Safeguard (Forgotten Punch-Out — Decision 14)
+- If an attendance record remains in `IN_PROGRESS` (including while `ON_BREAK`) for more than **3 hours (180 minutes) past the assigned shift's scheduled end** (`parseShiftStartInIST(workDate, shift.startTime) + shift.durationMins + 180 mins`), the system automatically marks it as `ANOMALY_STALE` and flags it for Regularization.
+- Example: For a 9-hour `SHIFT_1900` (`19:00 – 04:00 IST`), stale detection triggers at **07:00 IST** (12 hours after scheduled shift start), regardless of early arrival.
+- If an attendance record has no linked `shift`, it falls back to **12 continuous hours** from `firstPunchIn`. The live timer stops accumulating automatically to avoid corrupting attendance records.
+
+#### Rule BR-IST-005: Post-Midnight Operational Date Rollover (Decision 14)
+- When Admin Dashboard or Admin Live Roster queries `"Today"` without an explicit `?date=` parameter, the server resolves the active operational `workDate`:
+  1. If `todayIST` already has attendance records, use `todayIST`.
+  2. Else if non-stale `IN_PROGRESS` shifts exist on `yesterdayIST` (or prior active night shift), use that running shift's `workDate` (e.g., at `01:30 IST` on Dec 8 while Dec 7 shifts are running, `"Today"` resolves to `"2026-12-07"`).
+  3. Else if current IST time is before the afternoon rollover cutoff (`12:00 IST`), keep `yesterdayIST` so completed/stale shifts from the night that just ended remain visible all morning.
+  4. Explicit `?date=YYYY-MM-DD` selections always override automatic rollover.
 
 ---
 
@@ -91,7 +100,7 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
 | $\text{Net Work} < 300\text{ mins}$ ($< 5.0\text{ hrs}$) | `A` | Absent | Rose / Red | Insufficient hours worked |
 | Approved leave record covers `workDate` | `LV` | Approved Leave | Indigo Blue | Excused planned absence |
 | Saturday or Sunday without scheduled punch | `WO` | Week Off | Muted Slate | Standard company weekend |
-| Shift active $> 16$ hrs without punch-out | `ANOMALY_STALE` | Stale Shift | Rose / Alert | Flagged for Admin Regularization (`BR-IST-004`) |
+| Shift active $> (\text{shiftEnd} + 3\text{h})$ without punch-out | `ANOMALY_STALE` | Stale Shift | Rose / Alert | Flagged for Regularization (`BR-IST-004`, `12h` fallback if unshifted) |
 
 ---
 
@@ -129,7 +138,7 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
 - If an employee later punches in on an approved leave date, the punch overrides `LV` to `IN_PROGRESS` and subsequently evaluates based on hours worked.
 
 #### Rule BR-REG-001: Admin Regularization Audit Trail
-- An Administrator can manually edit an attendance record (punch times, status, breaks).
+- An Administrator can manually edit an attendance record (punch times, status, breaks) directly from `/admin/attendance` or by approving an employee request on `/admin/regularizations`.
 - Every administrative change requires a non-empty `reason` string.
 - An immutable `AttendanceAuditLog` entry is generated recording:
   - `adminId`
@@ -138,6 +147,14 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
   - `reason`
   - `createdAt` timestamp
 - The attendance record is flagged with `isRegularized = true`.
+
+#### Rule BR-REG-002: Employee Self-Service Regularization Requests
+- Non-admin employees (`BROKER`, `ACCOUNTANT`) can click any past/current `ANOMALY_STALE`, `A`, `HD`, or `P` day in their monthly calendar `DayDetailModal` to submit a regularization request (`hrm_regularization_requests`) proposing `requestedPunchIn`, `requestedPunchOut`, and a mandatory `reason`.
+- Future IST dates, invalid time ranges (`requestedPunchOut <= requestedPunchIn`), blank reasons, and duplicate `PENDING` requests for the same `(userId, workDate)` are rejected.
+- Employees can cancel their own `PENDING` requests.
+- Administrators review requests in `/admin/regularizations` (badged in `Navbar` and previewed on Admin `/dashboard`):
+  - **Approve:** Runs inside `prisma.$transaction`, creates/updates `hrm_attendance_records` (auto-closing any open breaks, recalculating gross/net/timeliness/status, setting `isRegularized = true`), records an immutable `AttendanceAuditLog`, and sets request status to `APPROVED`.
+  - **Reject:** Requires non-empty `adminNotes` and marks the request `REJECTED` without altering `hrm_attendance_records`.
 
 ---
 
@@ -158,21 +175,22 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
 ## 4. Roles & Permissions Catalog
 
 ### 4.1 Master System Roles (Managed by CRM)
-1. `ADMIN`: Full company-wide operational visibility, leave approval, attendance regularization, shift scheduling, and reporting.
-2. `BROKER`: Standard employee portal access (personal attendance, breaks, leave requests, open CRM).
-3. `ACCOUNTANT`: Standard employee portal access with accounting CRM access.
-4. `DISPATCHER`: Standard employee portal access with dispatch CRM access.
-5. `OPERATIONS`: Operational oversight and live team monitoring.
+1. `ADMIN`: Full company-wide operational visibility, Admin Analytics Dashboard, leave approval, attendance regularization/approval, shift scheduling, and reporting. Excluded from personal attendance punching, personal leave requests, and shift assignments.
+2. `BROKER`: Primary employee portal access (personal attendance, breaks, monthly calendar, regularization requests, leave requests, open CRM). Auto-assigned default `SHIFT_1830` if unassigned.
+3. `ACCOUNTANT`: Employee portal access (personal attendance, breaks, monthly calendar, regularization requests, leave requests, open CRM). Assigned to shifts manually in `/admin/shifts`.
+4. `OWNER`: Executive CRM-only oversight role; automatically redirected to CRM via SSO when visiting HRM.
+
+*(Note: `BROKER` and `ACCOUNTANT` are the active attendance-tracked roles in HRM; `BROKER` is selected by default on Admin Dashboard and `/admin/attendance`.)*
 
 ### 4.2 HRM Permissions Catalog
 Permissions are stored in the shared CRM `permissions` table under categories `ATTENDANCE` and `LEAVE`:
 
-| Permission Code | Category | Description | Granted to Admin | Granted to Employee Roles |
+| Permission Code | Category | Description | Granted to Admin | Granted to Employee Roles (`BROKER`, `ACCOUNTANT`) |
 |---|---|---|:---:|:---:|
-| `ATTENDANCE_MARK` | ATTENDANCE | Can punch in/out, take breaks, and view personal attendance. | Yes | Yes (All) |
-| `ATTENDANCE_VIEW_ALL` | ATTENDANCE | Can view company-wide live rosters, team attendance, and historical calendars. | Yes | No |
-| `ATTENDANCE_EDIT` | ATTENDANCE | Can edit punch times, adjust statuses, and regularize records. | Yes | No |
-| `LEAVE_REQUEST` | LEAVE | Can submit personal leave applications and view leave balance. | Yes | Yes (All) |
+| `ATTENDANCE_MARK` | ATTENDANCE | Can punch in/out, take breaks, request regularizations, and view personal attendance. | Blocked in HRM | Yes |
+| `ATTENDANCE_VIEW_ALL` | ATTENDANCE | Can view Admin Dashboard, company-wide timelines, and employee calendars. | Yes | No |
+| `ATTENDANCE_EDIT` | ATTENDANCE | Can edit punch times, approve/reject regularization requests, and regularize records. | Yes | No |
+| `LEAVE_REQUEST` | LEAVE | Can submit personal leave applications and view leave balance. | Blocked in HRM | Yes |
 | `LEAVE_APPROVE` | LEAVE | Can approve or reject employee leave applications across the company. | Yes | No |
 
 ---
@@ -191,7 +209,9 @@ Permissions are stored in the shared CRM `permissions` table under categories `A
 - **FR-ATT-003:** Punch-in locks the `workDate` to the current IST calendar date.
 - **FR-ATT-004:** If punch-in occurs $> 15$ minutes past assigned shift start, the record must be marked `isLate = true`.
 - **FR-ATT-005:** Punch-out calculates net working minutes and assigns status `P`, `HD`, or `A` according to Rule BR-ATT-002.
-- **FR-ATT-006:** Personal attendance history must render on a monthly calendar grid with daily detail cards.
+- **FR-ATT-006:** Personal attendance history must render on a monthly calendar grid with daily detail cards containing an interactive work/break timeline bar and itemized break audit trail.
+- **FR-ATT-007:** Calendar day cells must display IST punch-in and punch-out times (`HH:mm - HH:mm`), show `<firstPunchIn> - --:--` for `ANOMALY_STALE`, and `--:--` for Absent (`A`).
+- **FR-ATT-008:** Personal attendance API routes and `/dashboard` punch/calendar UI must block `ADMIN` and `OWNER` roles (`403 ATT_ROLE_NOT_ELIGIBLE`).
 
 ### Break Engine
 - **FR-BRK-001:** While in `WORKING` state, the employee can start a break, transitioning to `ON_BREAK`.
@@ -205,12 +225,12 @@ Permissions are stored in the shared CRM `permissions` table under categories `A
 - **FR-LV-003:** Approving a leave marks attendance dates as `LV` and records `reviewedBy` and `reviewedAt`.
 - **FR-LV-004:** Rejecting a leave records the admin's decision and keeps the employee informed.
 
-### Admin Command Center & Regularization
-- **FR-ADM-001:** Administrators can view the live roster showing who is currently working, on break, late, or absent.
-- **FR-ADM-002:** Administrators can filter rosters by date, shift, department, and status.
-- **FR-ADM-003:** Administrators can edit any employee's attendance record with a mandatory explanation.
-- **FR-ADM-004:** Every edit generates an immutable `AttendanceAuditLog` entry.
-- **FR-ADM-005:** Administrators can manage shift definitions and assign employees to shifts with effective date ranges.
+### Admin Command Center, Dashboard & Regularization
+- **FR-ADM-001:** Administrators (`ADMIN`) receive a dedicated `/dashboard` showing the 6 KPI cards (*On Shift Now*, *On Break*, *Late Today*, *On Leave*, *Stale Anomalies*, *Absent*), an Attendance Donut Chart (center = total active employees; slices = Present [`WORKING` + `ON_BREAK` + `P` + `HD`], On Leave [`LV`], Absent [`OFFLINE` + `A` + `ANOMALY_STALE`]), an *On Shift* alias card, a *Currently on Breaks* live-timer card, a *Total Breaks of the Day* summary card, and max-2 *Pending Leave* / *Pending Regularization* preview cards with `View All` links.
+- **FR-ADM-002:** `/admin/attendance` renders a restructured Timeline Roster Table (Alias, Status, proportional Work/Break Timeline with hover duration tooltips, Total Work Time, Total Breaks, Total Break Time, plus `Regularize` and `Audit` actions) and allows selecting any employee to inspect their monthly `AttendanceCalendar` modal.
+- **FR-ADM-003:** Administrators can filter rosters by operational date (with post-midnight active-shift rollover), shift, role (`BROKER` default / `ACCOUNTANT`), and status.
+- **FR-ADM-004:** Administrators can edit any employee's attendance record directly or approve/reject employee-submitted regularization requests on `/admin/regularizations` (with pending-count badge in `Navbar`); every approved change generates an immutable `AttendanceAuditLog` entry.
+- **FR-ADM-005:** Administrators can manage shift definitions and assign employees (`BROKER` / `ACCOUNTANT`) to shifts with effective date ranges (`ADMIN` and `OWNER` excluded).
 
 ### SSO Bridge
 - **FR-SSO-001:** Authenticated users can click `[Open CRM]` to generate an HMAC-SHA256 JWT.

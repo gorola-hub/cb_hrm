@@ -1,31 +1,42 @@
 import { AttendanceStatus, BreakRecord, Prisma, Shift } from '@prisma/client';
 import {
+  ALLOWED_ATTENDANCE_ROLES,
   DEFAULT_ROSTER_ROLES,
   DEFAULT_SHIFT_CODE,
   DEFAULT_SHIFT_ELIGIBLE_ROLES,
-  EXCLUDED_ROSTER_ROLES,
 } from '@/lib/constants';
 import {
   evaluateAttendanceStatus,
   evaluateShiftTimeliness,
   getISTDateString,
+  getISTHour,
+  getPreviousISTDateString,
+  isAttendanceRecordStale,
+  OPERATIONAL_ROLLOVER_CUTOFF_HOUR_IST,
   parseShiftStartInIST,
-  STALE_SHIFT_THRESHOLD_MS,
+  sumBreakDurationSeconds,
 } from '@/lib/dateUtils';
 import {
   findAssignedShiftForUserDate,
   findAttendanceForRegularizationById,
   findAttendanceForRegularizationByUserDate,
   findAuditLogsByAttendanceId,
+  findLatestActiveOpenWorkDate,
+  findOpenInProgressRecordsForStaleCheck,
   findRosterSnapshotForDate,
-  findStaleInProgressRecords,
   findUserSummaryById,
+  hasAttendanceRecordsForDate,
   markRecordsAsStale,
   regularizeAttendanceInTransaction,
+  RegularizeAttendanceTxParams,
 } from '@/repository/adminAttendance.repository';
+import { findAllLeaves } from '@/repository/leave.repository';
+import {
+  countPendingRegularizations,
+  findAllRegularizations,
+} from '@/repository/regularization.repository';
 import { ensureDefaultShiftAssignments } from '@/repository/shift.repository';
 
-const STALE_THRESHOLD_MS = STALE_SHIFT_THRESHOLD_MS;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export type LiveRosterState =
@@ -88,6 +99,7 @@ export interface LiveRosterFilters {
   status?: string;
   search?: string;
   referenceTime?: Date;
+  userScopeIds?: string[];
 }
 
 export class DisallowedRosterRoleError extends Error {
@@ -98,12 +110,13 @@ export class DisallowedRosterRoleError extends Error {
 }
 
 /**
- * Transitions any IN_PROGRESS attendance record older than 16 continuous hours to ANOMALY_STALE (BR-IST-004).
+ * Transitions any IN_PROGRESS attendance record past (shiftEnd + 3h) — or 12h fallback when unshifted — to ANOMALY_STALE (Decision 14).
  */
-export async function markStaleShifts(referenceTime: Date = new Date()) {
-  const cutoffUtc = new Date(referenceTime.getTime() - STALE_THRESHOLD_MS);
-  const staleRecords = await findStaleInProgressRecords(cutoffUtc);
-  const markedIds = staleRecords.map((r) => r.id);
+export async function markStaleShifts(referenceTime: Date = new Date(), userIds?: string[]) {
+  const openRecords = await findOpenInProgressRecordsForStaleCheck(userIds);
+  const markedIds = openRecords
+    .filter((r) => isAttendanceRecordStale(r, referenceTime))
+    .map((r) => r.id);
 
   if (markedIds.length > 0) {
     await markRecordsAsStale(markedIds);
@@ -113,6 +126,30 @@ export async function markStaleShifts(referenceTime: Date = new Date()) {
     markedCount: markedIds.length,
     markedIds,
   };
+}
+
+/**
+ * Resolves the active operational IST workDate when no explicit date filter is provided (Decision 14).
+ */
+export async function resolveOperationalWorkDate(
+  referenceTime: Date = new Date(),
+  userIds?: string[]
+): Promise<string> {
+  const todayIST = getISTDateString(referenceTime);
+  if (await hasAttendanceRecordsForDate(todayIST, userIds)) {
+    return todayIST;
+  }
+
+  const latestOpenWorkDate = await findLatestActiveOpenWorkDate(todayIST, userIds);
+  if (latestOpenWorkDate) {
+    return latestOpenWorkDate;
+  }
+
+  if (getISTHour(referenceTime) < OPERATIONAL_ROLLOVER_CUTOFF_HOUR_IST) {
+    return getPreviousISTDateString(todayIST);
+  }
+
+  return todayIST;
 }
 
 /**
@@ -130,21 +167,25 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
     new Set(rawRequestedRoles.map((code) => code.trim().toUpperCase()).filter(Boolean))
   );
 
-  const disallowedRoles = selectedRoles.filter((code) =>
-    EXCLUDED_ROSTER_ROLES.includes(code as (typeof EXCLUDED_ROSTER_ROLES)[number])
+  const disallowedRoles = selectedRoles.filter(
+    (code) =>
+      !ALLOWED_ATTENDANCE_ROLES.includes(code as (typeof ALLOWED_ATTENDANCE_ROLES)[number])
   );
   if (disallowedRoles.length > 0) {
     throw new DisallowedRosterRoleError(
-      `ADMIN and OWNER roles cannot be filtered in attendance roster (received: ${disallowedRoles.join(', ')}).`
+      `Only BROKER and ACCOUNTANT roles can be filtered in attendance roster (received: ${disallowedRoles.join(', ')}).`
     );
   }
 
   const referenceTime = filters.referenceTime ?? new Date();
-  const workDate =
-    filters.date && DATE_PATTERN.test(filters.date) ? filters.date : getISTDateString(referenceTime);
 
-  // Enforce 16-hour stale safeguard before computing roster
-  await markStaleShifts(referenceTime);
+  // Enforce dynamic stale safeguard before resolving operational date & computing roster
+  await markStaleShifts(referenceTime, filters.userScopeIds);
+
+  const workDate =
+    filters.date && DATE_PATTERN.test(filters.date)
+      ? filters.date
+      : await resolveOperationalWorkDate(referenceTime, filters.userScopeIds);
 
   await ensureDefaultShiftAssignments();
   const snapshot = await findRosterSnapshotForDate(workDate);
@@ -154,7 +195,7 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
 
   const roleScopedUsers = snapshot.users.filter((user) => {
     const code = user.role.code.toUpperCase();
-    if (EXCLUDED_ROSTER_ROLES.includes(code as (typeof EXCLUDED_ROSTER_ROLES)[number])) {
+    if (!ALLOWED_ATTENDANCE_ROLES.includes(code as (typeof ALLOWED_ATTENDANCE_ROLES)[number])) {
       return false;
     }
     return selectedRoles.includes(code);
@@ -292,11 +333,10 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
     roster: filteredRoster,
     filtersMeta: {
       shifts: snapshot.shifts,
-      roles: snapshot.roles.filter(
-        (r) =>
-          !EXCLUDED_ROSTER_ROLES.includes(
-            r.code.toUpperCase() as (typeof EXCLUDED_ROSTER_ROLES)[number]
-          )
+      roles: snapshot.roles.filter((r) =>
+        ALLOWED_ATTENDANCE_ROLES.includes(
+          r.code.toUpperCase() as (typeof ALLOWED_ATTENDANCE_ROLES)[number]
+        )
       ),
       designations: snapshot.designations,
     },
@@ -318,6 +358,187 @@ function parseDateInput(value?: string | Date | null): Date | null {
   if (value === null || value === undefined || value === '') return null;
   const d = value instanceof Date ? value : new Date(value);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export type ExistingAttendanceForRegularization = NonNullable<
+  Awaited<ReturnType<typeof findAttendanceForRegularizationById>>
+>;
+
+export async function prepareRegularizationTx(params: {
+  existing: ExistingAttendanceForRegularization | null;
+  userId: string;
+  workDate: string;
+  firstPunchIn?: string | Date | null;
+  lastPunchOut?: string | Date | null;
+  totalBreakMinutesOverride?: number;
+  status?: AttendanceStatus;
+  adminId: string;
+  reason: string;
+}): Promise<
+  | { success: true; txParams: RegularizeAttendanceTxParams }
+  | { success: false; error: { code: string; message: string; status: number } }
+> {
+  const { existing, userId: targetUserId, workDate: targetWorkDate } = params;
+
+  const assignedShift =
+    existing?.shift ?? (await findAssignedShiftForUserDate(targetUserId, targetWorkDate));
+
+  const parsedFirstIn = parseDateInput(params.firstPunchIn);
+  const firstPunchIn =
+    parsedFirstIn ??
+    existing?.firstPunchIn ??
+    new Date(`${targetWorkDate}T00:00:00+05:30`);
+
+  const hasExplicitLastOut = params.lastPunchOut !== undefined;
+  const lastPunchOut = hasExplicitLastOut
+    ? parseDateInput(params.lastPunchOut)
+    : existing?.lastPunchOut ?? null;
+
+  if (
+    hasExplicitLastOut &&
+    params.lastPunchOut !== null &&
+    params.lastPunchOut !== '' &&
+    !lastPunchOut
+  ) {
+    return {
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid punch-out timestamp.',
+        status: 400,
+      },
+    };
+  }
+
+  if (
+    params.firstPunchIn !== undefined &&
+    params.firstPunchIn !== null &&
+    params.firstPunchIn !== '' &&
+    !parsedFirstIn
+  ) {
+    return {
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid punch-in timestamp.',
+        status: 400,
+      },
+    };
+  }
+
+  if (lastPunchOut && lastPunchOut.getTime() < firstPunchIn.getTime()) {
+    return {
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Punch-out time cannot be earlier than punch-in time.',
+        status: 400,
+      },
+    };
+  }
+
+  if (params.totalBreakMinutesOverride !== undefined && params.totalBreakMinutesOverride < 0) {
+    return {
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Break minutes cannot be negative.',
+        status: 400,
+      },
+    };
+  }
+
+  const existingBreaksTotal = existing?.totalBreakMinutes ?? 0;
+  let openBreakEstimatedMinutes = 0;
+  if (existing && lastPunchOut) {
+    for (const brk of existing.breaks) {
+      if (!brk.breakEnd) {
+        openBreakEstimatedMinutes += Math.max(
+          0,
+          Math.round((lastPunchOut.getTime() - brk.breakStart.getTime()) / 60000)
+        );
+      }
+    }
+  }
+
+  const totalBreakMinutes =
+    params.totalBreakMinutesOverride !== undefined
+      ? params.totalBreakMinutesOverride
+      : existingBreaksTotal + openBreakEstimatedMinutes;
+
+  const grossMinutes = lastPunchOut
+    ? Math.max(0, Math.round((lastPunchOut.getTime() - firstPunchIn.getTime()) / 60000))
+    : 0;
+  const netWorkMinutes = lastPunchOut ? Math.max(0, grossMinutes - totalBreakMinutes) : 0;
+
+  let finalStatus: AttendanceStatus;
+  if (params.status) {
+    finalStatus = params.status;
+  } else if (lastPunchOut) {
+    finalStatus = evaluateAttendanceStatus(netWorkMinutes);
+  } else {
+    finalStatus = existing?.status ?? 'A';
+  }
+
+  let isLate = existing?.isLate ?? false;
+  let lateMinutes = existing?.lateMinutes ?? 0;
+
+  if (finalStatus === 'LV' || finalStatus === 'WO') {
+    isLate = false;
+    lateMinutes = 0;
+  } else if (assignedShift && (parsedFirstIn !== null || !existing)) {
+    const scheduledStartUtc = parseShiftStartInIST(targetWorkDate, assignedShift.startTime);
+    const evalResult = evaluateShiftTimeliness(
+      firstPunchIn,
+      scheduledStartUtc,
+      assignedShift.graceMinutes,
+      720 // Allow flexible admin backdated/early regularization
+    );
+    isLate = evalResult.isLate;
+    lateMinutes = evalResult.lateMinutes;
+  }
+
+  const previousValues: Prisma.InputJsonValue = existing
+    ? {
+        existed: true,
+        workDate: existing.workDate,
+        firstPunchIn: existing.firstPunchIn.toISOString(),
+        lastPunchOut: existing.lastPunchOut ? existing.lastPunchOut.toISOString() : null,
+        grossMinutes: existing.grossMinutes,
+        totalBreakMinutes: existing.totalBreakMinutes,
+        netWorkMinutes: existing.netWorkMinutes,
+        isLate: existing.isLate,
+        lateMinutes: existing.lateMinutes,
+        status: existing.status,
+        isRegularized: existing.isRegularized,
+      }
+    : {
+        existed: false,
+        workDate: targetWorkDate,
+        status: 'OFFLINE',
+      };
+
+  return {
+    success: true,
+    txParams: {
+      existingRecordId: existing?.id,
+      userId: targetUserId,
+      shiftId: assignedShift?.id ?? null,
+      workDate: targetWorkDate,
+      firstPunchIn,
+      lastPunchOut,
+      grossMinutes,
+      totalBreakMinutes,
+      netWorkMinutes,
+      isLate,
+      lateMinutes,
+      status: finalStatus,
+      adminId: params.adminId,
+      previousValues,
+      reason: params.reason,
+      closeOpenBreaksAt: lastPunchOut,
+    },
+  };
 }
 
 /**
@@ -393,157 +614,147 @@ export async function regularizeAttendance(adminId: string, input: RegularizeAtt
     }
   }
 
-  const assignedShift =
-    existing?.shift ?? (await findAssignedShiftForUserDate(targetUserId, targetWorkDate));
-
-  const parsedFirstIn = parseDateInput(input.firstPunchIn);
-  const firstPunchIn =
-    parsedFirstIn ??
-    existing?.firstPunchIn ??
-    new Date(`${targetWorkDate}T00:00:00+05:30`);
-
-  const hasExplicitLastOut = input.lastPunchOut !== undefined;
-  const lastPunchOut = hasExplicitLastOut
-    ? parseDateInput(input.lastPunchOut)
-    : existing?.lastPunchOut ?? null;
-
-  if (hasExplicitLastOut && input.lastPunchOut !== null && input.lastPunchOut !== '' && !lastPunchOut) {
-    return {
-      success: false as const,
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Invalid punch-out timestamp.',
-        status: 400,
-      },
-    };
-  }
-
-  if (input.firstPunchIn !== undefined && input.firstPunchIn !== null && input.firstPunchIn !== '' && !parsedFirstIn) {
-    return {
-      success: false as const,
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Invalid punch-in timestamp.',
-        status: 400,
-      },
-    };
-  }
-
-  if (lastPunchOut && lastPunchOut.getTime() < firstPunchIn.getTime()) {
-    return {
-      success: false as const,
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Punch-out time cannot be earlier than punch-in time.',
-        status: 400,
-      },
-    };
-  }
-
-  if (input.totalBreakMinutesOverride !== undefined && input.totalBreakMinutesOverride < 0) {
-    return {
-      success: false as const,
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Break minutes cannot be negative.',
-        status: 400,
-      },
-    };
-  }
-
-  const existingBreaksTotal = existing?.totalBreakMinutes ?? 0;
-  let openBreakEstimatedMinutes = 0;
-  if (existing && lastPunchOut) {
-    for (const brk of existing.breaks) {
-      if (!brk.breakEnd) {
-        openBreakEstimatedMinutes += Math.max(
-          0,
-          Math.round((lastPunchOut.getTime() - brk.breakStart.getTime()) / 60000)
-        );
-      }
-    }
-  }
-
-  const totalBreakMinutes =
-    input.totalBreakMinutesOverride !== undefined
-      ? input.totalBreakMinutesOverride
-      : existingBreaksTotal + openBreakEstimatedMinutes;
-
-  const grossMinutes = lastPunchOut
-    ? Math.max(0, Math.round((lastPunchOut.getTime() - firstPunchIn.getTime()) / 60000))
-    : 0;
-  const netWorkMinutes = lastPunchOut ? Math.max(0, grossMinutes - totalBreakMinutes) : 0;
-
-  let finalStatus: AttendanceStatus;
-  if (input.status) {
-    finalStatus = input.status;
-  } else if (lastPunchOut) {
-    finalStatus = evaluateAttendanceStatus(netWorkMinutes);
-  } else {
-    finalStatus = existing?.status ?? 'A';
-  }
-
-  let isLate = existing?.isLate ?? false;
-  let lateMinutes = existing?.lateMinutes ?? 0;
-
-  if (finalStatus === 'LV' || finalStatus === 'WO') {
-    isLate = false;
-    lateMinutes = 0;
-  } else if (assignedShift && (parsedFirstIn !== null || !existing)) {
-    const scheduledStartUtc = parseShiftStartInIST(targetWorkDate, assignedShift.startTime);
-    const evalResult = evaluateShiftTimeliness(
-      firstPunchIn,
-      scheduledStartUtc,
-      assignedShift.graceMinutes,
-      720 // Allow flexible admin backdated/early regularization
-    );
-    isLate = evalResult.isLate;
-    lateMinutes = evalResult.lateMinutes;
-  }
-
-  const previousValues: Prisma.InputJsonValue = existing
-    ? {
-        existed: true,
-        workDate: existing.workDate,
-        firstPunchIn: existing.firstPunchIn.toISOString(),
-        lastPunchOut: existing.lastPunchOut ? existing.lastPunchOut.toISOString() : null,
-        grossMinutes: existing.grossMinutes,
-        totalBreakMinutes: existing.totalBreakMinutes,
-        netWorkMinutes: existing.netWorkMinutes,
-        isLate: existing.isLate,
-        lateMinutes: existing.lateMinutes,
-        status: existing.status,
-        isRegularized: existing.isRegularized,
-      }
-    : {
-        existed: false,
-        workDate: targetWorkDate,
-        status: 'OFFLINE',
-      };
-
-  const { record, auditLog } = await regularizeAttendanceInTransaction({
-    existingRecordId: existing?.id,
+  const prepared = await prepareRegularizationTx({
+    existing,
     userId: targetUserId,
-    shiftId: assignedShift?.id ?? null,
     workDate: targetWorkDate,
-    firstPunchIn,
-    lastPunchOut,
-    grossMinutes,
-    totalBreakMinutes,
-    netWorkMinutes,
-    isLate,
-    lateMinutes,
-    status: finalStatus,
+    firstPunchIn: input.firstPunchIn,
+    lastPunchOut: input.lastPunchOut,
+    totalBreakMinutesOverride: input.totalBreakMinutesOverride,
+    status: input.status,
     adminId,
-    previousValues,
     reason: trimmedReason,
-    closeOpenBreaksAt: lastPunchOut,
   });
+
+  if (!prepared.success) {
+    return prepared;
+  }
+
+  const { record, auditLog } = await regularizeAttendanceInTransaction(prepared.txParams);
 
   return {
     success: true as const,
     record,
     auditLog,
+  };
+}
+
+/**
+ * Builds the Admin Dashboard snapshot (KPIs, Donut chart, On-Shift aliases, Break cards, and top-2 pending previews).
+ */
+export async function getAdminDashboardSnapshot(filters: LiveRosterFilters = {}) {
+  const [rosterData, pendingLeavesAll, pendingRegsPreview, pendingRegCount] = await Promise.all([
+    getLiveRoster(filters),
+    findAllLeaves('PENDING'),
+    findAllRegularizations({ status: 'PENDING', limit: 2 }),
+    countPendingRegularizations(),
+  ]);
+
+  let presentCount = 0;
+  let onLeaveCount = 0;
+  let absentCount = 0;
+  let weekOffCount = 0;
+
+  const onShiftAliases: Array<{
+    userId: string;
+    alias: string;
+    liveState: LiveRosterState;
+    status: AttendanceStatus | null;
+  }> = [];
+
+  const onBreakEntries: Array<{
+    userId: string;
+    alias: string;
+    breakStart: Date;
+  }> = [];
+
+  const totalBreaksSummary: Array<{
+    userId: string;
+    alias: string;
+    breakCount: number;
+    completedBreakMinutes: number;
+    completedBreakSeconds: number;
+    activeBreakStart: Date | null;
+  }> = [];
+
+  for (const entry of rosterData.roster) {
+    const displayAlias = entry.user.alias?.trim() || entry.user.name;
+
+    if (
+      entry.liveState === 'WORKING' ||
+      entry.liveState === 'ON_BREAK' ||
+      (entry.liveState === 'COMPLETED' &&
+        (entry.attendance?.status === 'P' || entry.attendance?.status === 'HD'))
+    ) {
+      presentCount++;
+    } else if (entry.liveState === 'ON_LEAVE') {
+      onLeaveCount++;
+    } else if (entry.liveState === 'WEEK_OFF') {
+      weekOffCount++;
+    } else {
+      absentCount++;
+    }
+
+    if (
+      entry.attendance &&
+      entry.liveState !== 'ON_LEAVE' &&
+      entry.liveState !== 'WEEK_OFF' &&
+      entry.liveState !== 'ANOMALY_STALE'
+    ) {
+      onShiftAliases.push({
+        userId: entry.user.id,
+        alias: displayAlias,
+        liveState: entry.liveState,
+        status: entry.attendance.status,
+      });
+    }
+
+    if (entry.liveState === 'ON_BREAK' && entry.activeBreak) {
+      onBreakEntries.push({
+        userId: entry.user.id,
+        alias: displayAlias,
+        breakStart: entry.activeBreak.breakStart,
+      });
+    }
+
+    if (entry.breaks.length > 0) {
+      const closedBreaks = entry.breaks.filter((b) => b.breakEnd !== null);
+      const completedBreakMinutes = closedBreaks.reduce(
+        (sum, b) => sum + b.durationMinutes,
+        0
+      );
+      const completedBreakSeconds = sumBreakDurationSeconds(closedBreaks);
+
+      totalBreaksSummary.push({
+        userId: entry.user.id,
+        alias: displayAlias,
+        breakCount: entry.breaks.length,
+        completedBreakMinutes,
+        completedBreakSeconds,
+        activeBreakStart: entry.activeBreak?.breakStart ?? null,
+      });
+    }
+  }
+
+  return {
+    workDate: rosterData.workDate,
+    isWeekend: rosterData.isWeekend,
+    kpis: rosterData.kpis,
+    filtersMeta: rosterData.filtersMeta,
+    donut: {
+      totalActive: rosterData.roster.length,
+      presentCount,
+      onLeaveCount,
+      absentCount,
+      weekOffCount,
+    },
+    onShiftAliases,
+    onBreakEntries,
+    totalBreaksSummary,
+    pendingLeavesPreview: pendingLeavesAll.slice(0, 2),
+    pendingLeaveCount: pendingLeavesAll.length,
+    pendingRegularizationsPreview: pendingRegsPreview,
+    pendingRegularizationCount: pendingRegCount,
   };
 }
 

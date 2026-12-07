@@ -26,12 +26,14 @@ model User {
   designation   Designation? @relation(fields: [designationId], references: [id])
 
   // HRM Native Relations
-  employeeShifts      EmployeeShift[]
-  attendanceRecords   AttendanceRecord[]
-  leaveBalances       LeaveBalance[]
-  leaveRequests       LeaveRequest[]       @relation("EmployeeLeaves")
-  reviewedLeaves      LeaveRequest[]       @relation("ReviewedLeaves")
-  attendanceAuditLogs AttendanceAuditLog[] @relation("AdminAuditLogs")
+  employeeShifts          EmployeeShift[]
+  attendanceRecords       AttendanceRecord[]
+  leaveBalances           LeaveBalance[]
+  leaveRequests           LeaveRequest[]          @relation("EmployeeLeaves")
+  reviewedLeaves          LeaveRequest[]          @relation("ReviewedLeaves")
+  attendanceAuditLogs     AttendanceAuditLog[]    @relation("AdminAuditLogs")
+  regularizationRequests  RegularizationRequest[] @relation("EmployeeRegularizations")
+  reviewedRegularizations RegularizationRequest[] @relation("ReviewedRegularizations")
 
   @@map("users")
 }
@@ -99,6 +101,13 @@ enum LeaveStatus {
   CANCELLED
 }
 
+enum RegularizationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
 model Shift {
   id           String  @id @default(cuid())
   code         String  @unique
@@ -152,10 +161,11 @@ model AttendanceRecord {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  shift     Shift?               @relation(fields: [shiftId], references: [id])
-  breaks    BreakRecord[]
-  auditLogs AttendanceAuditLog[]
+  user                   User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shift                  Shift?                  @relation(fields: [shiftId], references: [id])
+  breaks                 BreakRecord[]
+  auditLogs              AttendanceAuditLog[]
+  regularizationRequests RegularizationRequest[]
 
   @@unique([userId, workDate])
   @@index([workDate, status])
@@ -272,5 +282,30 @@ model AttendanceAuditLog {
 
   @@index([attendanceRecordId])
   @@map("hrm_attendance_audit_logs")
+}
+
+model RegularizationRequest {
+  id                 String               @id @default(cuid())
+  userId             String
+  attendanceRecordId String?
+  workDate           String
+  requestedPunchIn   DateTime
+  requestedPunchOut  DateTime
+  reason             String
+  status             RegularizationStatus @default(PENDING)
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  adminNotes         String?
+
+  user             User              @relation("EmployeeRegularizations", fields: [userId], references: [id], onDelete: Cascade)
+  attendanceRecord AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+  reviewer         User?             @relation("ReviewedRegularizations", fields: [reviewedBy], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, workDate, status])
+  @@index([status, createdAt])
+  @@map("hrm_regularization_requests")
 }
 

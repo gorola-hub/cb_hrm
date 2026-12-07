@@ -1,7 +1,10 @@
 import { formatInTimeZone } from 'date-fns-tz';
 
 export const IST_TIMEZONE = 'Asia/Kolkata';
-export const STALE_SHIFT_THRESHOLD_MS = 16 * 60 * 60 * 1000;
+export const STALE_AFTER_SHIFT_END_MINS = 180; // 3 hours past scheduled shift end (Decision 14)
+export const UNSHIFTED_STALE_FALLBACK_MS = 12 * 60 * 60 * 1000; // 12h fallback when unshifted
+export const STALE_SHIFT_THRESHOLD_MS = UNSHIFTED_STALE_FALLBACK_MS;
+export const OPERATIONAL_ROLLOVER_CUTOFF_HOUR_IST = 12; // 12:00 PM IST
 
 /**
  * Returns the current or provided date formatted as YYYY-MM-DD in Indian Standard Time (IST).
@@ -9,6 +12,58 @@ export const STALE_SHIFT_THRESHOLD_MS = 16 * 60 * 60 * 1000;
  */
 export function getISTDateString(date: Date = new Date()): string {
   return formatInTimeZone(date, IST_TIMEZONE, 'yyyy-MM-dd');
+}
+
+/**
+ * Returns the 0..23 hour in Indian Standard Time (IST).
+ */
+export function getISTHour(date: Date = new Date()): number {
+  return parseInt(formatInTimeZone(date, IST_TIMEZONE, 'H'), 10);
+}
+
+/**
+ * Returns the previous calendar date (YYYY-MM-DD) relative to an IST YYYY-MM-DD string or Date.
+ */
+export function getPreviousISTDateString(dateOrStr: string | Date = new Date()): string {
+  const baseDateStr = typeof dateOrStr === 'string' ? dateOrStr : getISTDateString(dateOrStr);
+  const utcNoon = new Date(`${baseDateStr}T12:00:00.000Z`);
+  utcNoon.setUTCDate(utcNoon.getUTCDate() - 1);
+  return utcNoon.toISOString().slice(0, 10);
+}
+
+/**
+ * Computes the UTC deadline after which an unclosed IN_PROGRESS shift becomes ANOMALY_STALE:
+ * scheduledShiftStart + durationMins + 180 mins (or firstPunchIn + 12h if unshifted).
+ */
+export function computeShiftStaleDeadlineUtc(
+  workDate: string,
+  firstPunchIn: Date,
+  shift?: { startTime: string; durationMins: number } | null
+): Date {
+  if (shift && shift.startTime && Number.isFinite(shift.durationMins)) {
+    const scheduledStart = parseShiftStartInIST(workDate, shift.startTime);
+    return new Date(
+      scheduledStart.getTime() + (shift.durationMins + STALE_AFTER_SHIFT_END_MINS) * 60000
+    );
+  }
+  return new Date(firstPunchIn.getTime() + UNSHIFTED_STALE_FALLBACK_MS);
+}
+
+/**
+ * Evaluates whether an IN_PROGRESS attendance record has exceeded its stale threshold.
+ */
+export function isAttendanceRecordStale(
+  record: {
+    workDate: string;
+    firstPunchIn: Date;
+    shift?: { startTime: string; durationMins: number } | null;
+  },
+  referenceTime: Date = new Date()
+): boolean {
+  return (
+    referenceTime.getTime() >
+    computeShiftStaleDeadlineUtc(record.workDate, record.firstPunchIn, record.shift).getTime()
+  );
 }
 
 /**
@@ -23,6 +78,113 @@ export function getISTTimeString(date: Date = new Date()): string {
  */
 export function parseShiftStartInIST(workDate: string, startTimeStr: string): Date {
   return new Date(`${workDate}T${startTimeStr}:00+05:30`);
+}
+
+/**
+ * Formats a UTC Date/ISO string as HH:mm in Asia/Kolkata (IST).
+ */
+export function formatISTTime(value?: string | Date | null): string {
+  if (!value) return '--:--';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return d.toLocaleTimeString('en-US', {
+    timeZone: IST_TIMEZONE,
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/**
+ * Formats a UTC Date/ISO string as YYYY-MM-DDTHH:mm in Asia/Kolkata (IST) for datetime-local inputs.
+ */
+export function toISTDateTimeLocal(
+  value?: string | Date | null,
+  fallbackWorkDate?: string,
+  fallbackTime = '19:00'
+): string {
+  if (!value) {
+    return fallbackWorkDate ? `${fallbackWorkDate}T${fallbackTime}` : '';
+  }
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: IST_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  const hour = map.hour === '24' ? '00' : map.hour;
+  return `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}`;
+}
+
+export function fromISTDateTimeLocal(localVal: string): string | null {
+  if (!localVal) return null;
+  const d = new Date(`${localVal}:00+05:30`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+export function formatMinutesAsDuration(totalMinutes: number): string {
+  const mins = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+export function formatSecondsAsDuration(totalSeconds: number): string {
+  const total = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+export function sumBreakDurationSeconds(
+  breaks: Array<{
+    breakStart: string | Date;
+    breakEnd: string | Date | null;
+    durationMinutes?: number;
+  }> = [],
+  nowMs: number = Date.now()
+): number {
+  let totalSeconds = 0;
+  for (const brk of breaks) {
+    const startMs = new Date(brk.breakStart).getTime();
+    if (!Number.isNaN(startMs)) {
+      const endMs = brk.breakEnd ? new Date(brk.breakEnd).getTime() : nowMs;
+      if (!Number.isNaN(endMs)) {
+        totalSeconds += Math.max(0, Math.floor((endMs - startMs) / 1000));
+        continue;
+      }
+    }
+    totalSeconds += Math.max(0, Math.round((brk.durationMinutes ?? 0) * 60));
+  }
+  return totalSeconds;
+}
+
+export function computeSpanSeconds(
+  start: string | Date | null | undefined,
+  end: string | Date | null | undefined,
+  fallbackMinutes: number = 0,
+  nowMs?: number
+): number {
+  if (start) {
+    const startMs = new Date(start).getTime();
+    const endMs = end ? new Date(end).getTime() : nowMs;
+    if (!Number.isNaN(startMs) && endMs !== undefined && !Number.isNaN(endMs)) {
+      return Math.max(0, Math.floor((endMs - startMs) / 1000));
+    }
+  }
+  return Math.max(0, Math.round(fallbackMinutes * 60));
 }
 
 export interface ShiftTimelinessEvaluation {

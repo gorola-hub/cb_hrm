@@ -174,27 +174,32 @@ describe('IST Night-Shift Engine & Attendance Punch-In/Out Core', () => {
     }
   });
 
-  it('defaults unassigned employees to SHIFT_1830 (18:30 - 03:30 IST) for today state and punchIn timeliness', async () => {
+  it('defaults unassigned BROKER employees to SHIFT_1830 (18:30 - 03:30 IST) and excludes ADMIN from shifts', async () => {
     const admin = await prisma.user.findFirstOrThrow({
       where: { email: 'admin@capitalbridgelogistics.com' },
     });
+    const brokerRole = await prisma.role.findFirstOrThrow({ where: { code: 'BROKER' } });
+    const tempBrokerId = 'usr_att_test_default_broker';
 
-    // Ensure admin has no explicit assignment
-    await prisma.employeeShift.deleteMany({ where: { userId: admin.id } });
-    await prisma.breakRecord.deleteMany({ where: { attendanceRecord: { userId: admin.id } } });
-    await prisma.attendanceRecord.deleteMany({ where: { userId: admin.id } });
+    await prisma.$executeRaw`
+      INSERT INTO "users" ("id", "name", "email", "passwordHash", "roleId", "isActive", "createdAt", "updatedAt")
+      VALUES (${tempBrokerId}, 'Unassigned Broker', 'unassigned.att@capitalbridgelogistics.com', 'hash', ${brokerRole.id}, true, NOW(), NOW())
+      ON CONFLICT ("id") DO NOTHING
+    `;
 
     try {
-      const defaultShift = await getUserActiveShift(admin.id, new Date('2026-11-24T13:00:00.000Z'));
+      expect(await getUserActiveShift(admin.id, new Date('2026-11-24T13:00:00.000Z'))).toBeNull();
+
+      const defaultShift = await getUserActiveShift(tempBrokerId, new Date('2026-11-24T13:00:00.000Z'));
       expect(defaultShift?.code).toBe('SHIFT_1830');
       expect(defaultShift?.startTime).toBe('18:30');
 
-      const todayState = await getTodayShiftState(admin.id, new Date('2026-11-24T13:00:00.000Z'));
+      const todayState = await getTodayShiftState(tempBrokerId, new Date('2026-11-24T13:00:00.000Z'));
       expect(todayState.assignedShift?.code).toBe('SHIFT_1830');
 
       // Punch in at 18:50 IST (13:20 UTC) -> 20 mins after 18:30 IST default shift (past 15m grace -> late)
       const latePunch = new Date('2026-11-24T13:20:00.000Z');
-      const res = await punchIn(admin.id, latePunch);
+      const res = await punchIn(tempBrokerId, latePunch);
       expect(res.success).toBe(true);
       if (res.success) {
         expect(res.record.shiftId).toBe(defaultShift?.id);
@@ -202,8 +207,10 @@ describe('IST Night-Shift Engine & Attendance Punch-In/Out Core', () => {
         expect(res.record.lateMinutes).toBe(20);
       }
     } finally {
-      await prisma.breakRecord.deleteMany({ where: { attendanceRecord: { userId: admin.id } } });
-      await prisma.attendanceRecord.deleteMany({ where: { userId: admin.id } });
+      await prisma.breakRecord.deleteMany({ where: { attendanceRecord: { userId: tempBrokerId } } });
+      await prisma.attendanceRecord.deleteMany({ where: { userId: tempBrokerId } });
+      await prisma.employeeShift.deleteMany({ where: { userId: tempBrokerId } });
+      await prisma.$executeRaw`DELETE FROM "users" WHERE "id" = ${tempBrokerId}`;
     }
   });
 });

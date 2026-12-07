@@ -144,7 +144,7 @@ describe('PunchCard API Response State Sync', () => {
     await waitFor(() => {
       expect(screen.getByText('Not Punched In')).toBeInTheDocument();
       expect(screen.getByText(/2026-11-27/)).toBeInTheDocument();
-      expect(screen.getByText(/exceeded 16 hours/i)).toBeInTheDocument();
+      expect(screen.getByText(/exceeded 3 hours past shift end/i)).toBeInTheDocument();
     });
   });
 });

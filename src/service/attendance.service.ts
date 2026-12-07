@@ -15,12 +15,12 @@ import {
   parseShiftStartInIST,
   evaluateShiftTimeliness,
   evaluateAttendanceStatus,
-  STALE_SHIFT_THRESHOLD_MS,
+  isAttendanceRecordStale,
 } from '@/lib/dateUtils';
 import { AttendanceRecord, Shift, BreakRecord, AttendanceStatus } from '@prisma/client';
 
 /**
- * Checks whether the employee's open IN_PROGRESS shift has exceeded 16 hours (Rule BR-IST-004).
+ * Checks whether the employee's open IN_PROGRESS shift has exceeded shiftEnd + 3h (or 12h unshifted) (Rule BR-IST-004).
  * If so, marks it ANOMALY_STALE in the DB (preserving lastPunchOut = null) so normal operations are unblocked.
  */
 export async function resolveOrCloseStaleActiveAttendance(
@@ -32,7 +32,7 @@ export async function resolveOrCloseStaleActiveAttendance(
     return { activeRecord: null, staleClosedRecord: null };
   }
 
-  if (referenceTime.getTime() - activeRecord.firstPunchIn.getTime() > STALE_SHIFT_THRESHOLD_MS) {
+  if (isAttendanceRecordStale(activeRecord, referenceTime)) {
     await markAttendanceRecordAsStale(activeRecord.id);
     return { activeRecord: null, staleClosedRecord: activeRecord };
   }
@@ -154,7 +154,7 @@ export async function punchOut(userId: string, punchTime: Date = new Date()): Pr
       error: {
         code: 'ATT_SHIFT_STALE',
         message:
-          'Your previous shift exceeded 16 hours without punching out and has been flagged as stale for admin regularization.',
+          'Your previous shift exceeded 3 hours past shift end without punching out and has been flagged as stale for regularization.',
       },
     };
   }
@@ -361,6 +361,7 @@ export async function getMonthlyAttendance(
     const existing = recordMap.get(dateStr);
 
     if (existing) {
+      const isNonPunchStatus = existing.status === 'LV' || existing.status === 'WO';
       days.push({
         date: dateStr,
         dayNumber: day,
@@ -372,8 +373,8 @@ export async function getMonthlyAttendance(
         grossMinutes: existing.grossMinutes,
         totalBreakMinutes: existing.totalBreakMinutes,
         netWorkMinutes: existing.netWorkMinutes,
-        firstPunchIn: existing.firstPunchIn,
-        lastPunchOut: existing.lastPunchOut,
+        firstPunchIn: isNonPunchStatus ? null : existing.firstPunchIn,
+        lastPunchOut: isNonPunchStatus ? null : existing.lastPunchOut,
         isRegularized: existing.isRegularized,
         shift: existing.shift,
         breaks: existing.breaks,

@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { X, Loader2, AlertCircle, FileEdit } from 'lucide-react';
+import { fromISTDateTimeLocal, toISTDateTimeLocal } from '@/lib/dateUtils';
 
 export interface RosterBreakItem {
   id: string;
@@ -57,35 +58,6 @@ interface AttendanceEditModalProps {
   workDate: string;
   onClose: () => void;
   onRegularized: () => void;
-}
-
-/**
- * Formats a UTC Date/ISO string as YYYY-MM-DDTHH:mm in Asia/Kolkata (IST) for datetime-local input.
- */
-function toISTDateTimeLocal(value?: string | Date | null, fallbackWorkDate?: string, fallbackTime = '19:00'): string {
-  if (!value) {
-    return fallbackWorkDate ? `${fallbackWorkDate}T${fallbackTime}` : '';
-  }
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '';
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(d);
-
-  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  const hour = map.hour === '24' ? '00' : map.hour;
-  return `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}`;
-}
-
-function fromISTDateTimeLocal(localVal: string): string | null {
-  if (!localVal) return null;
-  return new Date(`${localVal}:00+05:30`).toISOString();
 }
 
 export function AttendanceEditModal({

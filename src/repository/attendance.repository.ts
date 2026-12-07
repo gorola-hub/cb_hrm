@@ -84,7 +84,7 @@ export async function getUserActiveShift(userId: string, referenceTime: Date = n
     return assignment.shift;
   }
 
-  // Auto-default SHIFT_1830 applies strictly to DEFAULT_SHIFT_ELIGIBLE_ROLES (BROKER, ADMIN)
+  // Auto-default SHIFT_1830 applies strictly to DEFAULT_SHIFT_ELIGIBLE_ROLES (BROKER)
   if (
     !DEFAULT_SHIFT_ELIGIBLE_ROLES.includes(
       roleCode as (typeof DEFAULT_SHIFT_ELIGIBLE_ROLES)[number]

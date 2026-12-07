@@ -151,28 +151,68 @@ describe('Phase 8 Admin Attendance Command Center UI Components', () => {
       },
     };
 
-    it('renders KPI cards, roster rows, and expands inline break drawer', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve(sampleRosterResponse),
+    it('renders restructured Timeline Roster without KPI cards, omits date on initial mount, and opens EmployeeCalendarModal on employee click', async () => {
+      const fetchMock = vi.fn((url: string | URL | Request) => {
+        const u = String(url);
+        if (u.includes('/api/admin/attendance/employee/')) {
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                success: true,
+                data: {
+                  yearMonth: '2026-11',
+                  days: [],
+                  summary: {
+                    totalDays: 30,
+                    presentCount: 1,
+                    halfDayCount: 0,
+                    absentCount: 0,
+                    leaveCount: 0,
+                    weekOffCount: 8,
+                    lateCount: 0,
+                    totalNetMinutes: 480,
+                    totalGrossMinutes: 510,
+                  },
+                },
+              }),
+          } as Response);
+        }
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve(sampleRosterResponse),
+        } as Response);
       });
+      global.fetch = fetchMock;
 
       render(<LiveRosterTable />);
 
       await waitFor(() => {
-        expect(screen.getByText('Denver Broker')).toBeInTheDocument();
+        expect(screen.getByText('Denver')).toBeInTheDocument();
       });
 
-      expect(screen.getByText('On Shift Now')).toBeInTheDocument();
-      expect(screen.getAllByText('On Break').length).toBeGreaterThanOrEqual(2);
-      expect(screen.getByText('Late Today')).toBeInTheDocument();
-      expect(screen.getByText('Stale Anomalies')).toBeInTheDocument();
-      expect(screen.getByText('Alex Stale')).toBeInTheDocument();
+      // Initial request omits ?date so server resolves operational workDate across midnight
+      const firstUrl = String(fetchMock.mock.calls[0][0]);
+      expect(firstUrl).not.toContain('date=');
+
+      // KPI cards moved to Admin Dashboard
+      expect(screen.queryByText('On Shift Now')).toBeNull();
+      expect(screen.queryByText('Late Today')).toBeNull();
+
+      // Timeline bars & columns present
+      expect(screen.getAllByTestId('shift-timeline-bar').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText('Alex')).toBeInTheDocument();
       expect(screen.getByText(/regularized/i)).toBeInTheDocument();
 
-      // Expand inline break drawer for Denver Broker
-      fireEvent.click(screen.getByRole('button', { name: /view breaks \(1\)/i }));
-      expect(screen.getByText(/break #1/i)).toBeInTheDocument();
+      // Click employee alias/button to open Employee Calendar Modal
+      fireEvent.click(screen.getByRole('button', { name: /view calendar for denver/i }));
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some((call) =>
+            String(call[0]).includes('/api/admin/attendance/employee/usr_1/monthly')
+          )
+        ).toBe(true);
+      });
     });
 
     it('renders multi-select Department / Role filter defaulting strictly to BROKER, excludes ADMIN/OWNER, supports selecting Accountant, and handles 0-selected empty prompt', async () => {

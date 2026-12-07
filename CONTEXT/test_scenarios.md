@@ -35,7 +35,14 @@ All API endpoints and form validations must return standardized JSON error envel
 | `LV_TYPE_DUPLICATE` | 409 | `"A leave type with this code already exists."` | Admin creates duplicate leave type code |
 | `LV_TYPE_IN_USE` | 409 | `"Cannot delete a leave type that has existing requests or balances. Deactivate it instead."` | Admin tries to delete referenced leave type |
 | `LV_INVALID_ADJUSTMENT` | 400 | `"Adjustment would result in a negative total leave entitlement."` | Admin quota/adjustment yields `< 0` total entitlement |
+| `ATT_ROLE_NOT_ELIGIBLE` | 403 | `"Personal attendance tracking is disabled for this role."` | `ADMIN` or `OWNER` calls `/api/attendance/*` or `/api/regularizations` |
 | `ADM_REGULARIZATION_REASON_REQUIRED` | 400 | `"A mandatory explanation is required to edit or regularize an attendance record."` | Admin edit submitted without explanation |
+| `REG_INVALID_TIME_RANGE` | 400 | `"Proposed punch-out time must be later than punch-in time."` | Regularization request with `requestedPunchOut <= requestedPunchIn` or invalid timestamps |
+| `REG_FUTURE_DATE_FORBIDDEN` | 400 | `"Cannot submit a regularization request for a future date."` | Regularization request targeting `workDate > todayIST` |
+| `REG_EMPTY_REASON` | 400 | `"A valid reason is required when submitting or rejecting a regularization request."` | Blank/whitespace employee reason or Admin rejection `adminNotes` |
+| `REG_DUPLICATE_PENDING` | 409 | `"You already have a pending regularization request for this date."` | Duplicate `PENDING` regularization request for same `(userId, workDate)` |
+| `REG_INVALID_STATE` | 400 | `"Only pending regularization requests can be modified."` | Approving, rejecting, or cancelling an already reviewed/cancelled request |
+| `REG_FORBIDDEN` | 403 | `"You are not authorized to modify this regularization request."` | Employee attempting to cancel another user's regularization request |
 | `SSO_TOKEN_EXPIRED` | 401 | `"The CRM access token has expired. Please launch CRM again from the portal."` | SSO JWT age $> 60$ seconds |
 | `SSO_TOKEN_INVALID` | 401 | `"Invalid authentication token signature."` | HMAC validation fails |
 
@@ -285,10 +292,134 @@ All API endpoints and form validations must return standardized JSON error envel
 
 ### 2.9 Stale Shift Protection (`TS-STALE`)
 
-#### `TS-STALE-001`: 16-Hour Forgotten Punch-Out Anomaly
+#### `TS-STALE-001`: *[Updated by `TS-STALE-002` — Legacy 16-Hour Reference]* Forgotten Punch-Out Anomaly
+- **Status:** `[ARCHIVED — Superseded by TS-STALE-002 / Decision 14 (shiftEnd + 3h dynamic threshold)]`
 - **Given:** Attendance record has `firstPunchIn` 17 hours ago and `lastPunchOut = null`.
 - **When:** Scheduled maintenance check or daily cron evaluates active records.
 - **Then:**
   - Record status transitions to `ANOMALY_STALE`.
   - Record is highlighted on Admin Live Roster for immediate regularization.
+
+#### `TS-STALE-002` *(Active — Decision 14)*: Dynamic Per-Shift Stale Cutoff (`shiftEnd + 3h`) & Edge Cases
+- **Case A (Standard 9h shift boundary):** Employee assigned `SHIFT_1900` (`19:00` start, `durationMins = 540` → ends `04:00 IST`) punches in at `19:00 IST` on `2026-12-07`.
+  - At `06:59 IST` on `2026-12-08` (2h59m after shift end), record stays `IN_PROGRESS`.
+  - At `07:01 IST` on `2026-12-08` (3h01m after shift end = 12h01m from scheduled start), `markStaleShifts` and `resolveOrCloseStaleActiveAttendance` transition status to `ANOMALY_STALE` with `lastPunchOut = null`.
+- **Case B (Early arrival grace `BR-IST-002`):** Same `SHIFT_1900` employee punches in 90 mins early at `17:30 IST`.
+  - At `06:00 IST` next morning (12h30m elapsed since `firstPunchIn`, but only 2h after `04:00` shift end), record MUST remain `IN_PROGRESS`. It transitions to `ANOMALY_STALE` only after `07:00 IST`.
+- **Case C (Custom shift duration & active break):** Employee on a custom 10-hour shift (`17:00`, `durationMins = 600` → ends `03:00 IST`) is `ON_BREAK` with an unclosed break past `06:01 IST`.
+  - System transitions the record to `ANOMALY_STALE` without losing the open break record; Admin or approved regularization later closes the break cleanly at regularized `lastPunchOut`.
+- **Case D (Unshifted fallback):** Attendance record with `shiftId = null` falls back to `firstPunchIn + 12 hours` (`720` mins).
+
+---
+
+### 2.10 Role Isolation, Shift Exclusion & Admin Dashboard (`TS-ROLE` / `TS-ADM-DASH`)
+
+#### `TS-ROLE-001`: Backend & Frontend Isolation of Personal Attendance for `ADMIN` / `OWNER`
+- **Given:** Authenticated user has `role.code = "ADMIN"` (or `"OWNER"`).
+- **When:**
+  1. User calls `GET /api/attendance/today`, `POST /api/attendance/punch-in`, `POST /api/attendance/punch-out`, `POST /api/attendance/break/start`, `POST /api/attendance/break/end`, or `GET /api/attendance/monthly`.
+  2. `ADMIN` loads `/dashboard` in the browser.
+- **Then:**
+  - All personal attendance API routes return `403 Forbidden` with `ATT_ROLE_NOT_ELIGIBLE`.
+  - `/dashboard` renders `<AdminDashboard />` and does NOT render `PunchCard` or `AttendanceCalendar`.
+  - `BROKER` and `ACCOUNTANT` continue receiving `200 OK` and rendering the Employee Portal (`PunchCard` + `AttendanceCalendar`).
+
+#### `TS-ROLE-002`: `ADMIN` Shift Exclusion & `ACCOUNTANT` Manual-Only Shift Policy
+- **Given:** Active users exist with roles `BROKER`, `ACCOUNTANT`, `ADMIN`, and `OWNER`.
+- **When:** `ensureDefaultShiftAssignments()`, `prisma/seed.ts`, and `GET /api/admin/shifts` execute.
+- **Then:**
+  - Unassigned `BROKER` users receive default `SHIFT_1830` assignments; `ACCOUNTANT` users do NOT receive auto-assigned `SHIFT_1830` (assigned manually in `/admin/shifts`).
+  - `ADMIN` and `OWNER` users have zero rows in `hrm_employee_shifts`, are excluded from `/admin/shifts` employee selectors and `Active Employees` counts.
+
+#### `TS-ROLE-003`: Attendance & Dashboard Role Scoping (`BROKER` + `ACCOUNTANT` Only)
+- **Given:** Shared CRM `roles` table contains `ADMIN`, `OWNER`, `BROKER`, `ACCOUNTANT`, and legacy `DISPATCHER`/`OPERATIONS` rows.
+- **When:** Admin loads `/dashboard` or `GET /api/admin/attendance`.
+- **Then:**
+  - Only `BROKER` and `ACCOUNTANT` appear in `filtersMeta.roles` and selectable role dropdowns (`BROKER` selected by default).
+  - Querying `roleCodes=ADMIN`, `OWNER`, `DISPATCHER`, or `OPERATIONS` is rejected (`400 VALIDATION_ERROR`).
+
+#### `TS-ADM-DASH-001`: Admin Dashboard KPI Cards, Donut Chart, Break Summaries & Request Previews
+- **Given:** Active brokers: 2 `WORKING`, 1 `ON_BREAK` (active break 12m + 1 prior 10m break), 1 `P`, 1 `HD` (late 25m), 1 `LV`, 1 `ANOMALY_STALE`, 2 `OFFLINE`; plus 3 `PENDING` leaves and 4 `PENDING` regularization requests.
+- **When:** `ADMIN` loads `/dashboard`.
+- **Then:**
+  - 6 KPI cards render: `On Shift Now = 3`, `On Break = 1`, `Late Today = 1`, `On Leave = 1`, `Stale Anomalies = 1`, `Absent = 2` (renamed from `Offline`).
+  - Donut chart center displays `9` (total active employees); slices show `Present = 5` (`WORKING` + `ON_BREAK` + `P` + `HD`), `On Leave = 1`, and `Absent = 3` (`OFFLINE` + `ANOMALY_STALE`).
+  - **On Shift** card displays aliases (`user.alias || user.name`) for all 5 employees who punched in today (including `WORKING`, `ON_BREAK`, `P`, `HD`).
+  - **Currently on Breaks** card shows the 1 employee on break with a live-ticking timer.
+  - **Total Breaks of the Day** card shows strictly 3 fields: Alias, No. of breaks (`2`), and Total duration (`22m` live).
+  - **Pending Leave Requests** and **Pending Regularization Requests** cards each show strictly the **2 latest** `PENDING` items (`createdAt DESC`) with `View All` links to `/admin/leaves` and `/admin/regularizations`.
+  - Edge case: When `totalEmployees = 0`, Donut chart renders empty-state ring cleanly with `0` center count and zero `NaN` errors; when `user.alias` is `null`, falls back cleanly to `user.name`.
+
+---
+
+### 2.11 Post-Midnight Operational Date, Roster Timeline & Calendar Updates (`TS-DATE`, `TS-ADM-TL`, `TS-ATT-CAL`)
+
+#### `TS-DATE-002`: Post-Midnight Operational Date Rollover (`resolveOperationalWorkDate`)
+- **Case A (Running open shift past midnight):** Current time is `2026-12-08 01:30 IST` (Saturday morning after Friday `2026-12-07` night shift). Dec 7 has `IN_PROGRESS` shifts and Dec 8 has none.
+  - Calling `GET /api/admin/attendance` without `?date` resolves `workDate = "2026-12-07"` and `isWeekend = false`.
+- **Case B (Post-shift morning wrap-up window, all shifts closed):** Current time is `2026-12-08 06:00 IST`. All Dec 7 shifts punched out at `04:00 IST` (0 open shifts), Dec 8 has no shifts yet.
+  - Because IST hour `< 12:00`, default `workDate` stays `"2026-12-07"` so Admin reviews the finished night shift all morning.
+- **Case C (Afternoon rollover / first punch of new day):** After `12:00 IST` on `2026-12-08` (or earlier if an employee punches in for `2026-12-08`), default `workDate` rolls to `"2026-12-08"`.
+- **Case D (Explicit date picker override):** Calling `GET /api/admin/attendance?date=2026-12-08` at `01:30 IST` strictly returns `"2026-12-08"`.
+
+#### `TS-ADM-TL-001`: Restructured `/admin/attendance` Timeline Table & Hover Durations
+- **Given:** Employee punched in `19:00`, took Break #1 `21:00–21:20` (20m) and Break #2 `00:30–00:50` (20m), and punched out `04:00` (`gross = 540m`, `break = 40m`, `net = 500m`, `P`).
+- **When:** Admin opens `/admin/attendance`.
+- **Then:**
+  - Top KPI cards are absent from `/admin/attendance`; rows show Alias | Status | Timeline Bar | Total Work (`8h 20m`) | Total Breaks (`2`) | Total Break Time (`40m`) | Actions (`Regularize`, `Audit`).
+  - Timeline bar renders proportional segments (`[19:00–21:00 work]`, `[21:00–21:20 break red]`, `[21:20–00:30 work]`, `[00:30–00:50 break red]`, `[00:50–04:00 work]`), and hovering each segment reveals IST start–end and duration.
+  - Edge cases: Active `IN_PROGRESS` shift computes live elapsed net work & break minutes (not `0m`) up to `now`; shift with 0 breaks renders 100% solid work bar; punch-out while on break extends final red break segment to 100% right edge; `OFFLINE`/`LV`/`WO` rows show muted placeholder without broken bars.
+
+#### `TS-ADM-TL-002`: Admin Employee Calendar Modal & `DayDetailModal` Timeline
+- **Given:** Admin clicks an employee's alias in `/admin/attendance`.
+- **When:** `GET /api/admin/attendance/employee/[userId]/monthly?month=2026-12` is called.
+- **Then:**
+  - `ADMIN` receives `200 OK` with that employee's monthly calendar (`BROKER` calling this endpoint receives `403 AUTH_FORBIDDEN`; targeting an `ADMIN`/`OWNER` user rejects with `403 ATT_ROLE_NOT_ELIGIBLE`).
+  - Clicking any worked/stale day in either the Employee Dashboard calendar or Admin Employee Calendar modal opens `DayDetailModal` displaying `<ShiftTimelineBar />` above the itemized break list.
+
+#### `TS-ATT-CAL-001`: Calendar Day Cell Punch-In / Punch-Out Timestamps
+- **Given:** Monthly calendar contains:
+  - Day 1: `ANOMALY_STALE` with `firstPunchIn = 18:55 IST`, `lastPunchOut = null`
+  - Day 2: `A` (absent weekday, no punches)
+  - Day 3: `P` with `firstPunchIn = 18:50 IST`, `lastPunchOut = 03:35 IST`
+  - Day 4: `WO` (weekend) and Day 5: `LV` (approved leave)
+- **When:** `AttendanceCalendar` renders.
+- **Then:**
+  - Day 3 displays `18:50 - 03:35`; Day 1 (`STALE`) displays `18:55 - --:--`; Day 2 (`A`) displays `--:--`; `WO` and `LV` remain clean without `--:--` clutter.
+
+---
+
+### 2.12 Employee Regularization Requests & `/admin/regularizations` (`TS-REQ-REG`)
+
+#### `TS-REQ-REG-001`: Submit Regularization for `ANOMALY_STALE` Shift & Admin Approval
+- **Given:** Broker has an `ANOMALY_STALE` shift on `2026-12-06` (`firstPunchIn = 19:00 IST`, `lastPunchOut = null`, optional open break at `01:00 IST`).
+- **When:**
+  1. Broker clicks `2026-12-06` in calendar `DayDetailModal`, proposes `19:00`–`04:00 IST`, enters reason `"Internet outage before punch-out"`, and submits `POST /api/regularizations`.
+  2. Admin sees pending badge increment in `Navbar`, opens `/admin/regularizations`, and clicks `[Approve]`.
+- **Then:**
+  - Request is created with `status = PENDING`.
+  - On Admin approval inside `prisma.$transaction`: any open break is closed at `04:00 IST`, `hrm_attendance_records` updates `lastPunchOut`, `grossMinutes`, `totalBreakMinutes`, `netWorkMinutes`, `status = P`, `isRegularized = true`; an immutable `hrm_attendance_audit_logs` record is created (`adminId`, `previousValues`, `newValues`, `reason`); request transitions to `APPROVED` (`reviewedBy`, `reviewedAt`).
+
+#### `TS-REQ-REG-002`: Submit Regularization for Unpunched Absent (`A`) Weekday
+- **Given:** Broker missed punching in on `2026-12-04` (`status = A`, `attendanceRecordId = null`).
+- **When:** Broker submits `POST /api/regularizations` for `workDate = "2026-12-04"` proposing `18:55`–`03:30 IST`, and Admin approves on `/admin/regularizations`.
+- **Then:**
+  - Creates new `hrm_attendance_records` row for `("2026-12-04")` with `isRegularized = true` and `status = P` (or `HD` if 5–7.5h), and writes `AttendanceAuditLog` with `previousValues: { existed: false, status: "OFFLINE" }`.
+
+#### `TS-REQ-REG-003`: Regularization Request Validation, Duplicate & Ownership Edge Cases
+- **When / Then:**
+  - Blank or whitespace reason → `400 REG_EMPTY_REASON`.
+  - `requestedPunchOut <= requestedPunchIn` → `400 REG_INVALID_TIME_RANGE`.
+  - `workDate > todayIST` (future date) → `400 REG_FUTURE_DATE_FORBIDDEN`.
+  - Submitting a second `PENDING` request for the same `(userId, workDate)` → `409 REG_DUPLICATE_PENDING`.
+  - Re-submitting after previous request was `REJECTED` or `CANCELLED` → `201 Created`.
+  - Employee cancelling own `PENDING` request (`POST /api/regularizations/[id]/cancel`) → `200 CANCELLED`; cancelling another employee's request → `403 REG_FORBIDDEN`; cancelling already `APPROVED` request → `400 REG_INVALID_STATE`.
+  - `ADMIN` or `OWNER` submitting `POST /api/regularizations` → `403 ATT_ROLE_NOT_ELIGIBLE`; `BROKER` calling `/api/admin/regularizations/*` → `403 AUTH_FORBIDDEN`.
+
+#### `TS-REQ-REG-004`: Admin Rejection & Optional Time Override on Approval
+- **Given:** Pending regularization request exists.
+- **When:**
+  1. Admin rejects without `adminNotes` → `400 REG_EMPTY_REASON`.
+  2. Admin rejects with `adminNotes = "No shift log verified"` → `200 REJECTED`, `hrm_attendance_records` untouched.
+  3. Admin approves another request while adjusting `requestedPunchOut` in the approval modal → `hrm_attendance_records` and `AttendanceAuditLog` record the Admin-verified final timestamps.
 
