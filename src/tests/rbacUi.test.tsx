@@ -360,4 +360,62 @@ describe('Phase 13 Step 13.5: Leave Audit UI & Granular Frontend RBAC Hiding', (
     );
     expect(screen.getByText('Regularize Attendance & Breaks')).toBeTruthy();
   });
+
+  it('TS-NAV-RESP-001: Navbar collapses desktop links below 1000px and shows only permitted page links in hamburger drawer', () => {
+    const brokerUser = {
+      id: 'brk-1',
+      name: 'Denver',
+      email: 'denver@capitalbridgelogistics.com',
+      role: { code: 'BROKER', name: 'Broker' },
+    };
+
+    const { container, rerender } = render(
+      <PermissionsProvider permissions={[]}>
+        <Navbar user={brokerUser} />
+      </PermissionsProvider>
+    );
+
+    const desktopNav = container.querySelector('nav');
+    expect(desktopNav?.className).toContain('min-[1000px]:flex');
+    expect(desktopNav?.className).toContain('hidden');
+
+    const menuBtn = screen.getByRole('button', { name: /open menu/i });
+    expect(menuBtn.className).toContain('min-[1000px]:hidden');
+    expect(screen.queryByTestId('mobile-nav-drawer')).toBeNull();
+
+    // Open hamburger -> shows Dashboard & Leaves ONLY inside drawer (never Open CRM)
+    fireEvent.click(menuBtn);
+    const drawer = screen.getByTestId('mobile-nav-drawer');
+    expect(drawer.className).toContain('min-[1000px]:hidden');
+    expect(drawer).toHaveTextContent('Dashboard');
+    expect(drawer).toHaveTextContent('Leaves');
+    expect(drawer).not.toHaveTextContent('Attendance');
+    expect(drawer).not.toHaveTextContent('Open CRM');
+
+    // Clicking a drawer link closes it
+    const drawerDashboard = drawer.querySelector('a[href="/dashboard"]') as HTMLElement;
+    fireEvent.click(drawerDashboard);
+    expect(screen.queryByTestId('mobile-nav-drawer')).toBeNull();
+
+    // HR user with leave:approve sees Dashboard + Leave Approvals + badge inside hamburger
+    const hrUser = {
+      id: 'hr-1',
+      name: 'Priya',
+      email: 'priya@capitalbridgelogistics.com',
+      role: { code: 'HR', name: 'HR' },
+    };
+    rerender(
+      <PermissionsProvider permissions={['leave:approve']}>
+        <Navbar user={hrUser} initialPendingLeaveCount={3} />
+      </PermissionsProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /open menu/i }));
+    const hrDrawer = screen.getByTestId('mobile-nav-drawer');
+    expect(hrDrawer).toHaveTextContent('Dashboard');
+    expect(hrDrawer).toHaveTextContent('Leave Approvals');
+    expect(hrDrawer).toHaveTextContent('3');
+    expect(hrDrawer).not.toHaveTextContent('Attendance');
+    expect(hrDrawer).not.toHaveTextContent('Shifts');
+    expect(hrDrawer).not.toHaveTextContent('Regularizations');
+  });
 });

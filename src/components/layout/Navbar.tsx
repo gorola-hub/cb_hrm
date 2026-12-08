@@ -5,7 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useTheme } from '@/components/providers/ThemeProvider';
-import { Bell, ExternalLink, FileCheck2, Loader2 } from 'lucide-react';
+import { Bell, ExternalLink, FileCheck2, Loader2, Menu, X } from 'lucide-react';
 import { UserAvatarDropdown } from './UserAvatarDropdown';
 import { EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
 import { usePermissions } from '@/components/providers/PermissionProvider';
@@ -70,11 +70,24 @@ export function Navbar({
   initialPendingRegularizationCount,
 }: NavbarProps) {
   const pathname = usePathname();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isOpeningCrm, setIsOpeningCrm] = useState(false);
   const [pendingLeaveCount, setPendingLeaveCount] = useState(initialPendingLeaveCount ?? 0);
   const [pendingRegularizationCount, setPendingRegularizationCount] = useState(
     initialPendingRegularizationCount ?? 0
   );
+
+  useEffect(() => {
+    if (initialPendingLeaveCount !== undefined) {
+      setPendingLeaveCount(initialPendingLeaveCount);
+    }
+  }, [initialPendingLeaveCount]);
+
+  useEffect(() => {
+    if (initialPendingRegularizationCount !== undefined) {
+      setPendingRegularizationCount(initialPendingRegularizationCount);
+    }
+  }, [initialPendingRegularizationCount]);
   const { permissions: contextPermissions } = usePermissions(user.role?.code);
   const grantedPermissions = permissions ?? contextPermissions;
 
@@ -185,6 +198,44 @@ export function Navbar({
     }
   };
 
+  const visibleNavItems: Array<{
+    href: string;
+    label: string;
+    icon?: 'bell' | 'reg';
+    badgeCount?: number;
+    badgeAriaLabel?: string;
+  }> = [
+    { href: '/dashboard', label: 'Dashboard' },
+    ...(canApplyLeave ? [{ href: '/leaves', label: 'Leaves' }] : []),
+    ...(canViewAttendance ? [{ href: '/admin/attendance', label: 'Attendance' }] : []),
+    ...(canManageShifts ? [{ href: '/admin/shifts', label: 'Shifts' }] : []),
+    ...(canViewLeavesAdminPage
+      ? [
+          {
+            href: '/admin/leaves',
+            label: 'Leave Approvals',
+            icon: 'bell' as const,
+            badgeCount: canApproveLeaves ? pendingLeaveCount : 0,
+            badgeAriaLabel: `${pendingLeaveCount} pending leave requests`,
+          },
+        ]
+      : []),
+    ...(canViewRegularizationsPage
+      ? [
+          {
+            href: '/admin/regularizations',
+            label: 'Regularizations',
+            icon: 'reg' as const,
+            badgeCount: canEditRegularizations ? pendingRegularizationCount : 0,
+            badgeAriaLabel: `${pendingRegularizationCount} pending regularization requests`,
+          },
+        ]
+      : []),
+  ];
+
+  const isNavItemActive = (href: string) =>
+    href === '/dashboard' ? pathname === '/dashboard' : Boolean(pathname?.startsWith(href));
+
   return (
     <header className="sticky top-0 z-50 w-full bg-background border-b border-border shadow-sm h-24 md:h-28 transition-colors duration-200">
       <div className="w-full h-full relative flex items-center justify-between">
@@ -195,99 +246,37 @@ export function Navbar({
           </Link>
         </div>
 
-        {/* Center Nav Links: Starts at 15% from left to align with page content, exactly matching CRM */}
-        <nav className="hidden md:flex items-center justify-start gap-1 lg:gap-2 absolute left-[15%] h-full">
-          <Link
-            href="/dashboard"
-            className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-              pathname === '/dashboard'
-                ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-            }`}
-          >
-            Dashboard
-          </Link>
-          {canApplyLeave && (
-            <Link
-              href="/leaves"
-              className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-                pathname === '/leaves'
-                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-              }`}
-            >
-              Leaves
-            </Link>
-          )}
-          {canViewAttendance && (
-            <Link
-              href="/admin/attendance"
-              className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-                pathname === '/admin/attendance'
-                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-              }`}
-            >
-              Attendance
-            </Link>
-          )}
-          {canManageShifts && (
-            <Link
-              href="/admin/shifts"
-              className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-                pathname === '/admin/shifts'
-                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-              }`}
-            >
-              Shifts
-            </Link>
-          )}
-          {canViewLeavesAdminPage && (
-            <Link
-              href="/admin/leaves"
-              className={`relative flex items-center gap-1.5 px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-                pathname === '/admin/leaves'
-                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-              }`}
-            >
-              <Bell className="w-3.5 h-3.5" />
-              <span>Leave Approvals</span>
-              {canApproveLeaves && pendingLeaveCount > 0 && (
-                <span
-                  aria-label={`${pendingLeaveCount} pending leave requests`}
-                  className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ffd700] text-zinc-950"
-                >
-                  {pendingLeaveCount}
-                </span>
-              )}
-            </Link>
-          )}
-          {canViewRegularizationsPage && (
-            <Link
-              href="/admin/regularizations"
-              className={`relative flex items-center gap-1.5 px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-                pathname === '/admin/regularizations'
-                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-              }`}
-            >
-              <FileCheck2 className="w-3.5 h-3.5" />
-              <span>Regularizations</span>
-              {canEditRegularizations && pendingRegularizationCount > 0 && (
-                <span
-                  aria-label={`${pendingRegularizationCount} pending regularization requests`}
-                  className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ffd700] text-zinc-950"
-                >
-                  {pendingRegularizationCount}
-                </span>
-              )}
-            </Link>
-          )}
+        {/* Page Nav Links (>= 1000px): Starts at 15% from left to align with page content, matching CRM */}
+        <nav className="hidden min-[1000px]:flex items-center justify-start gap-1 lg:gap-2 absolute left-[15%] h-full">
+          {visibleNavItems.map((item) => {
+            const active = isNavItemActive(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`relative flex items-center gap-1.5 px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
+                  active
+                    ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                    : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
+                }`}
+              >
+                {item.icon === 'bell' && <Bell className="w-3.5 h-3.5" />}
+                {item.icon === 'reg' && <FileCheck2 className="w-3.5 h-3.5" />}
+                <span>{item.label}</span>
+                {item.badgeCount && item.badgeCount > 0 ? (
+                  <span
+                    aria-label={item.badgeAriaLabel}
+                    className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ffd700] text-zinc-950"
+                  >
+                    {item.badgeCount}
+                  </span>
+                ) : null}
+              </Link>
+            );
+          })}
         </nav>
 
-        {/* Extreme Right: Open CRM Button (with black pill fill) & Profile Avatar Dropdown */}
+        {/* Extreme Right: Open CRM Button, Profile Avatar Dropdown & Mobile Menu Trigger (< 1000px) */}
         <div className="flex items-center gap-3 shrink-0 pr-4 md:pr-6">
           <button
             onClick={handleOpenCrm}
@@ -313,8 +302,59 @@ export function Navbar({
 
           {/* User Profile Avatar with Click Dropdown */}
           <UserAvatarDropdown user={user} />
+
+          {/* Mobile Hamburger Trigger (< 1000px, Page Links Only) */}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label="Open menu"
+            aria-expanded={mobileMenuOpen}
+            className="min-[1000px]:hidden inline-flex items-center justify-center p-2 rounded-md text-foreground hover:bg-accent/20 focus:outline-none cursor-pointer"
+          >
+            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+          </button>
         </div>
       </div>
+
+      {/* Responsive Hamburger Menu Drawer (< 1000px) */}
+      {mobileMenuOpen && (
+        <div
+          data-testid="mobile-nav-drawer"
+          className="min-[1000px]:hidden border-b border-border bg-card animate-in slide-in-from-top-2 duration-200"
+        >
+          <div className="px-6 pt-2 pb-4 space-y-2">
+            {visibleNavItems.map((item) => {
+              const active = isNavItemActive(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`flex items-center justify-between px-4 py-2.5 text-base rounded-full font-serif transition-all ${
+                    active
+                      ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60 font-extrabold'
+                      : 'text-foreground font-bold hover:bg-accent/20'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    {item.icon === 'bell' && <Bell className="w-4 h-4" />}
+                    {item.icon === 'reg' && <FileCheck2 className="w-4 h-4" />}
+                    <span>{item.label}</span>
+                  </span>
+                  {item.badgeCount && item.badgeCount > 0 ? (
+                    <span
+                      aria-label={item.badgeAriaLabel}
+                      className="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-xs font-mono font-bold bg-[#ffd700] text-zinc-950"
+                    >
+                      {item.badgeCount}
+                    </span>
+                  ) : null}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </header>
   );
 }

@@ -88,7 +88,9 @@ export interface LiveRosterEntry {
 
 export interface LiveRosterKpis {
   totalEmployees: number;
+  workingCount: number;
   onShiftCount: number;
+  presentTodayCount: number;
   onBreakCount: number;
   lateCount: number;
   onLeaveCount: number;
@@ -219,7 +221,9 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
 
   const kpis: LiveRosterKpis = {
     totalEmployees: roleScopedUsers.length,
+    workingCount: 0,
     onShiftCount: 0,
+    presentTodayCount: 0,
     onBreakCount: 0,
     lateCount: 0,
     onLeaveCount: 0,
@@ -250,6 +254,7 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
           kpis.onBreakCount++;
         } else {
           liveState = 'WORKING';
+          kpis.workingCount++;
         }
         kpis.onShiftCount++;
       } else if (rec.status === 'LV') {
@@ -260,6 +265,10 @@ export async function getLiveRoster(filters: LiveRosterFilters = {}) {
       } else {
         liveState = 'COMPLETED';
         kpis.completedCount++;
+      }
+
+      if (!['LV', 'WO', 'A'].includes(rec.status)) {
+        kpis.presentTodayCount++;
       }
 
       if (rec.isLate) {
@@ -760,11 +769,23 @@ export async function getAdminDashboardSnapshot(
   let absentCount = 0;
   let weekOffCount = 0;
 
-  const onShiftAliases: Array<{
+  const currentlyWorkingAliases: Array<{
     userId: string;
     alias: string;
     liveState: LiveRosterState;
     status: AttendanceStatus | null;
+  }> = [];
+
+  const presentTodayEntries: Array<{
+    userId: string;
+    alias: string;
+    liveState: LiveRosterState;
+    status: AttendanceStatus;
+    firstPunchIn: Date;
+    lastPunchOut: Date | null;
+    netWorkMinutes: number;
+    completedBreakSeconds: number;
+    activeBreakStart: Date | null;
   }> = [];
 
   const onBreakEntries: Array<{
@@ -784,13 +805,11 @@ export async function getAdminDashboardSnapshot(
 
   for (const entry of rosterData?.roster ?? []) {
     const displayAlias = entry.user.alias?.trim() || entry.user.name;
+    const isPresentPunchIn = Boolean(
+      entry.attendance && !['LV', 'WO', 'A'].includes(entry.attendance.status)
+    );
 
-    if (
-      entry.liveState === 'WORKING' ||
-      entry.liveState === 'ON_BREAK' ||
-      (entry.liveState === 'COMPLETED' &&
-        (entry.attendance?.status === 'P' || entry.attendance?.status === 'HD'))
-    ) {
+    if (isPresentPunchIn) {
       presentCount++;
     } else if (entry.liveState === 'ON_LEAVE') {
       onLeaveCount++;
@@ -800,13 +819,8 @@ export async function getAdminDashboardSnapshot(
       absentCount++;
     }
 
-    if (
-      entry.attendance &&
-      entry.liveState !== 'ON_LEAVE' &&
-      entry.liveState !== 'WEEK_OFF' &&
-      entry.liveState !== 'ANOMALY_STALE'
-    ) {
-      onShiftAliases.push({
+    if (entry.liveState === 'WORKING' && entry.attendance) {
+      currentlyWorkingAliases.push({
         userId: entry.user.id,
         alias: displayAlias,
         liveState: entry.liveState,
@@ -822,7 +836,7 @@ export async function getAdminDashboardSnapshot(
       });
     }
 
-    if (entry.breaks.length > 0) {
+    if (isPresentPunchIn && entry.attendance) {
       const closedBreaks = entry.breaks.filter((b) => b.breakEnd !== null);
       const completedBreakMinutes = closedBreaks.reduce(
         (sum, b) => sum + b.durationMinutes,
@@ -830,14 +844,28 @@ export async function getAdminDashboardSnapshot(
       );
       const completedBreakSeconds = sumBreakDurationSeconds(closedBreaks);
 
-      totalBreaksSummary.push({
+      presentTodayEntries.push({
         userId: entry.user.id,
         alias: displayAlias,
-        breakCount: entry.breaks.length,
-        completedBreakMinutes,
+        liveState: entry.liveState,
+        status: entry.attendance.status,
+        firstPunchIn: entry.attendance.firstPunchIn,
+        lastPunchOut: entry.attendance.lastPunchOut,
+        netWorkMinutes: entry.attendance.netWorkMinutes,
         completedBreakSeconds,
         activeBreakStart: entry.activeBreak?.breakStart ?? null,
       });
+
+      if (entry.breaks.length > 0) {
+        totalBreaksSummary.push({
+          userId: entry.user.id,
+          alias: displayAlias,
+          breakCount: entry.breaks.length,
+          completedBreakMinutes,
+          completedBreakSeconds,
+          activeBreakStart: entry.activeBreak?.breakStart ?? null,
+        });
+      }
     }
   }
 
@@ -855,7 +883,9 @@ export async function getAdminDashboardSnapshot(
           weekOffCount,
         }
       : null,
-    onShiftAliases,
+    currentlyWorkingAliases,
+    onShiftAliases: currentlyWorkingAliases,
+    presentTodayEntries,
     onBreakEntries,
     totalBreaksSummary,
     pendingLeavesPreview: pendingLeavesAll.slice(0, 2),

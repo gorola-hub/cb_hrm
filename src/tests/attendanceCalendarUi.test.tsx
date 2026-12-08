@@ -10,12 +10,14 @@ describe('Phase 11 Step 11.5: Calendar Cell Punch Times, ShiftTimelineBar & DayD
     vi.restoreAllMocks();
   });
 
-  it('ShiftTimelineBar renders work (green/blue) and break (red) segments with hover duration tooltips', () => {
-    const { container } = render(
+  it('TS-ADM-TL-JITTER-001: ShiftTimelineBar renders work/break segments with fixed portal hover tooltip immune to layout shift and 1s ticks', () => {
+    const startIso = '2026-12-07T19:00:00+05:30';
+    const { container, rerender } = render(
       <ShiftTimelineBar
-        firstPunchIn="2026-12-07T19:00:00+05:30"
-        lastPunchOut="2026-12-08T04:00:00+05:30"
-        status="P"
+        firstPunchIn={startIso}
+        lastPunchOut={null}
+        status="IN_PROGRESS"
+        nowMs={new Date('2026-12-07T22:00:00+05:30').getTime()}
         breaks={[
           {
             id: 'b1',
@@ -27,19 +29,45 @@ describe('Phase 11 Step 11.5: Calendar Cell Punch Times, ShiftTimelineBar & DayD
       />
     );
 
+    const barWrapper = screen.getByTestId('shift-timeline-bar');
+    // Must not use space-y-* that causes child reflow, nor native title that conflicts with portal tooltip
+    expect(barWrapper.className).not.toContain('space-y-');
+
     const workSegs = container.querySelectorAll('[data-segment-type="work"]');
     const breakSegs = container.querySelectorAll('[data-segment-type="break"]');
     expect(workSegs.length).toBe(2);
     expect(breakSegs.length).toBe(1);
     expect(screen.getByText('19:00')).toBeInTheDocument();
-    expect(screen.getByText('04:00')).toBeInTheDocument();
-    expect(breakSegs[0].getAttribute('title') || '').toMatch(/30m/);
+    expect(screen.getByText('Live')).toBeInTheDocument();
+    expect(breakSegs[0].getAttribute('title')).toBeNull();
+    expect(breakSegs[0].getAttribute('aria-label') || '').toMatch(/30m/);
 
-    // Hover tooltip must be absolute + pointer-events-none so it never shifts card height
+    // Hover tooltip must render via document.body portal with position:fixed + pointer-events-none
     fireEvent.mouseEnter(breakSegs[0]);
     const tooltip = screen.getByRole('tooltip');
-    expect(tooltip.className).toContain('absolute');
+    expect(barWrapper.contains(tooltip)).toBe(false);
+    expect(document.body.contains(tooltip)).toBe(true);
+    expect(tooltip.className).toContain('fixed');
     expect(tooltip.className).toContain('pointer-events-none');
+
+    // Re-rendering with advancing nowMs tick keeps tooltip mounted cleanly without flicker
+    rerender(
+      <ShiftTimelineBar
+        firstPunchIn={startIso}
+        lastPunchOut={null}
+        status="IN_PROGRESS"
+        nowMs={new Date('2026-12-07T22:00:05+05:30').getTime()}
+        breaks={[
+          {
+            id: 'b1',
+            breakStart: '2026-12-07T21:00:00+05:30',
+            breakEnd: '2026-12-07T21:30:00+05:30',
+            durationMinutes: 30,
+          },
+        ]}
+      />
+    );
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
   });
 
   it('TS-ATT-CAL-001: AttendanceCalendar renders punch-in (bottom-left) and punch-out (bottom-right), --:-- for STALE punch-out / A / LV (never 00:00), and clean WO', async () => {

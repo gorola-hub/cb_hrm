@@ -209,46 +209,73 @@ export function LiveRosterTable() {
     );
   };
 
-  const fetchRoster = useCallback(async () => {
-    if (selectedRoles.length === 0) {
-      setLoading(false);
-      setError(null);
-      setRoster([]);
-      return;
-    }
-
-    try {
-      setLoading(true);
-      setError(null);
-      const params = new URLSearchParams();
-      if (explicitDate) params.set('date', explicitDate);
-      if (shiftId) params.set('shiftId', shiftId);
-      params.set('roleCodes', selectedRoles.join(','));
-      if (statusFilter !== 'ALL') params.set('status', statusFilter);
-      if (search.trim()) params.set('search', search.trim());
-
-      const res = await fetch(`/api/admin/attendance?${params.toString()}`);
-      const json = await res.json();
-      if (res.ok && json.success && json.data) {
-        setRoster(json.data.roster);
-        if (json.data.workDate) {
-          setResolvedWorkDate(json.data.workDate);
-        }
-        if (json.data.filtersMeta) {
-          setFiltersMeta(json.data.filtersMeta);
-        }
-      } else {
-        setError(json.error?.message || 'Failed to load company roster.');
+  const fetchRoster = useCallback(
+    async (silent: boolean = false) => {
+      if (selectedRoles.length === 0) {
+        setLoading(false);
+        setError(null);
+        setRoster([]);
+        return;
       }
-    } catch {
-      setError('Network error loading company roster.');
-    } finally {
-      setLoading(false);
-    }
-  }, [explicitDate, shiftId, selectedRoles, statusFilter, search]);
+
+      try {
+        if (!silent) {
+          setLoading(true);
+        }
+        setError(null);
+        const params = new URLSearchParams();
+        if (explicitDate) params.set('date', explicitDate);
+        if (shiftId) params.set('shiftId', shiftId);
+        params.set('roleCodes', selectedRoles.join(','));
+        if (statusFilter !== 'ALL') params.set('status', statusFilter);
+        if (search.trim()) params.set('search', search.trim());
+
+        const res = await fetch(`/api/admin/attendance?${params.toString()}`, {
+          cache: 'no-store',
+        });
+        const json = await res.json();
+        if (res.ok && json.success && json.data) {
+          setRoster(json.data.roster);
+          if (json.data.workDate) {
+            setResolvedWorkDate(json.data.workDate);
+          }
+          if (json.data.filtersMeta) {
+            setFiltersMeta(json.data.filtersMeta);
+          }
+        } else {
+          setError(json.error?.message || 'Failed to load company roster.');
+        }
+      } catch {
+        if (!silent) {
+          setError('Network error loading company roster.');
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [explicitDate, shiftId, selectedRoles, statusFilter, search]
+  );
 
   useEffect(() => {
-    fetchRoster();
+    fetchRoster(false);
+
+    const silentRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        fetchRoster(true);
+      }
+    };
+
+    const poll = setInterval(silentRefresh, 3000);
+    window.addEventListener('focus', silentRefresh);
+    document.addEventListener('visibilitychange', silentRefresh);
+
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener('focus', silentRefresh);
+      document.removeEventListener('visibilitychange', silentRefresh);
+    };
   }, [fetchRoster]);
 
   async function handleOpenAuditLogs(entry: RosterEntryItem) {
@@ -619,7 +646,7 @@ export function LiveRosterTable() {
           entry={editingEntry}
           workDate={effectiveWorkDate}
           onClose={() => setEditingEntry(null)}
-          onRegularized={fetchRoster}
+          onRegularized={() => fetchRoster(true)}
         />
       )}
 

@@ -430,6 +430,25 @@ Previously, only Administrators could initiate attendance corrections via the `[
 - Keeping all HRM audit trails in `hrm_attendance_audit_logs` with `actorId` + `changedByRole` delivers one consistent, immutable compliance ledger across Attendance, Breaks, and Leaves.
 - Reusing `attendance:edit` and splitting Leave Types, Leave Balances, and Audit Logs into distinct CRM-managed keys gives exact control when onboarding `HR` or supervisory roles without permission sprawl.
 
+---
+
+## Decision 19: Admin Dashboard Live Working/Present Metrics, Symmetric Present & Break Tables, and Portal Timeline Tooltips (2026-12-08)
+
+#### Context
+1. On `/dashboard`, the *On Shift* / *On Shift Now* card previously mixed employees on break and punched-out employees with actively working staff, while the *Stale / Anomaly* KPI card occupied a slot better used for a persistent **Present Today** headcount (all real punch-ins regardless of current/exit status, including `ANOMALY_STALE`, excluding synthetic `LV`/`WO`/`A` rows).
+2. In Row 3, Admins needed visibility into both **Present Today** (`Agent`, `Status`, `Shift Time` + punch-in/out times) and **Daily Break Summary** (`Agent`, `Breaks`, `Duration`, including `0` / `0s` for employees with no breaks) in a balanced side-by-side table layout.
+3. Hovering on `ShiftTimelineBar` boundaries inside `overflow-x-auto` tables caused vertical container reflow and tooltip flicker because `bottom-full` tooltips expanded above the scrollable table wrapper while competing with native `title` tooltips and full-object hover state across 1s live ticks.
+
+#### Decision
+- Strictly scope **Working** KPI (`kpis.workingCount`) and the **Currently Working** card (`currentlyWorkingAliases`) to `liveState === 'WORKING'` (`IN_PROGRESS` and not on break).
+- Replace *Stale / Anomaly* KPI with **Present Today** (`kpis.presentTodayCount`), counting `IN_PROGRESS`, `P`, `HD`, and `ANOMALY_STALE` (aligned 1-to-1 with the Donut **Present** slice and the **Present Today** table row count).
+- Replace Row 3 with a balanced `lg:grid-cols-2` pair: **Present Today** table (`Agent`, `Status`, `Shift Time` + punch-in/out range across all real punch-ins) beside **Daily Break Summary** (`Agent`, `No. of Breaks`, `Total Duration`, strictly scoped to employees with `>= 1` break so zero-break employees are not duplicated).
+- Replace `AdminDashboard`'s `30s` polling and add live polling to `LiveRosterTable` with **silent 3-second (`3000ms`) visible polling + `focus`/`visibilitychange` refresh** (keeping `loading` false during background refreshes).
+- Refactor `ShiftTimelineBar` tooltips to track `hoveredSegId: string | null` and render via a `document.body` `createPortal` (`position: fixed`), removing `space-y-1` and duplicate native `title` popups.
+
+#### Rationale
+- Zero DB schema changes; strictly separating real punch-ins from `LV`/`WO`/`A` records ensures accurate headcounts without conflating leave placeholders with physical attendance, while portal tooltips completely eliminate scroll-container boundary jitter.
+
 
 
 

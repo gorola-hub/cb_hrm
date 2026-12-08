@@ -338,17 +338,33 @@ All API endpoints and form validations must return standardized JSON error envel
   - Only `BROKER` and `ACCOUNTANT` appear in `filtersMeta.roles` and selectable role dropdowns (`BROKER` selected by default).
   - Querying `roleCodes=ADMIN`, `OWNER`, `DISPATCHER`, or `OPERATIONS` is rejected (`400 VALIDATION_ERROR`).
 
-#### `TS-ADM-DASH-001`: Admin Dashboard KPI Cards, Donut Chart, Break Summaries & Request Previews
+#### `TS-ADM-DASH-001`: Admin Dashboard KPI Cards, Donut Chart, Present Today & Break Summaries, and Request Previews
 - **Given:** Active brokers: 2 `WORKING`, 1 `ON_BREAK` (active break 12m + 1 prior 10m break), 1 `P`, 1 `HD` (late 25m), 1 `LV`, 1 `ANOMALY_STALE`, 2 `OFFLINE`; plus 3 `PENDING` leaves and 4 `PENDING` regularization requests.
 - **When:** `ADMIN` loads `/dashboard`.
 - **Then:**
-  - 6 KPI cards render: `On Shift Now = 3`, `On Break = 1`, `Late Today = 1`, `On Leave = 1`, `Stale Anomalies = 1`, `Absent = 2` (renamed from `Offline`).
-  - Donut chart center displays `9` (total active employees); slices show `Present = 5` (`WORKING` + `ON_BREAK` + `P` + `HD`), `On Leave = 1`, and `Absent = 3` (`OFFLINE` + `ANOMALY_STALE`).
-  - **On Shift** card displays aliases (`user.alias || user.name`) for all 5 employees who punched in today (including `WORKING`, `ON_BREAK`, `P`, `HD`).
+  - 6 KPI cards render: `Working = 2` (strictly `WORKING`, excludes `ON_BREAK` and punched-out), `On Break = 1`, `Late Today = 1`, `On Leave = 1`, `Present Today = 6` (all punched-in employees including `ANOMALY_STALE`, excluding `LV`/`WO`/`A`), `Absent = 2`.
+  - Donut chart center displays `9` (total active employees); slices show `Present = 6` (`WORKING` + `ON_BREAK` + `P` + `HD` + `ANOMALY_STALE`), `On Leave = 1`, and `Absent = 2` (`OFFLINE` + `A`).
+  - **Currently Working** card displays aliases strictly for the `2` `WORKING` employees (excluding `ON_BREAK`, `P`, `HD`, `ANOMALY_STALE`).
   - **Currently on Breaks** card shows the 1 employee on break with a live-ticking timer.
-  - **Total Breaks of the Day** card shows strictly 3 fields: Alias, No. of breaks (`2`), and Total duration (`22m` live).
+  - **Present Today** & **Daily Break Summary** render side-by-side tables:
+    - **Present Today** lists all `6` punched-in employees with **Agent**, **Status** (`Working`, `On Break`, `Punched Out`, `Half Day`, `Stale`), and **Shift Time** (net/elapsed duration above `punchIn → punchOut`/`Live`/`Stale`).
+    - **Daily Break Summary** lists **strictly** the `1` employee who took at least one break (`entry.breaks.length > 0`, omitting `0`-break agents) with **Agent**, **No. of Breaks** (`2`), and **Total Duration** (`22m` live).
   - **Pending Leave Requests** and **Pending Regularization Requests** cards each show strictly the **2 latest** `PENDING` items (`createdAt DESC`) with `View All` links to `/admin/leaves` and `/admin/regularizations`.
   - Edge case: When `totalEmployees = 0`, Donut chart renders empty-state ring cleanly with `0` center count and zero `NaN` errors; when `user.alias` is `null`, falls back cleanly to `user.name`.
+
+#### `TS-ADM-POLL-001`: Near Real-Time Silent Polling (`3s` Visible + Focus Refresh)
+- **Given:** Operator has `/dashboard` (`AdminDashboard`) or `/admin/attendance` (`LiveRosterTable`) open in an active visible tab.
+- **When:** `3000ms` elapses or window regains `focus` / `visibilitychange`.
+- **Then:** Component issues a silent background `fetch(..., { cache: 'no-store' })` without re-triggering loading spinners so state transitions (`Working` ↔ `Currently on Breaks` ↔ `Punched Out`) reflect within ~3 seconds seamlessly.
+
+#### `TS-NAV-RESP-001`: Responsive `< 1000px` Navbar Hamburger Drawer
+- **Given:** Any signed-in user (`BROKER`, `ACCOUNTANT`, `HR`, `ADMIN`) renders `Navbar`.
+- **Then:** Desktop nav uses `hidden min-[1000px]:flex`, while viewports `< 1000px` show the `min-[1000px]:hidden` Menu button; opening it displays `[data-testid="mobile-nav-drawer"]` with **strictly** that user's permitted page links (including pending badges) and closes on link click (`[Open CRM]` and `UserAvatarDropdown` stay outside the drawer).
+
+#### `TS-ADM-TL-JITTER-001`: Timeline Hover Boundary Tooltip Stability (`ShiftTimelineBar`)
+- **Given:** Compact `ShiftTimelineBar` rendered inside a scrollable table (`LiveRosterTable`).
+- **When:** User hovers on a segment boundary or during live 1s `nowMs` updates.
+- **Then:** The `[role="tooltip"]` renders via a `document.body` fixed portal (`hoveredSegId` state) without wrapping `space-y-*` margins or duplicate native `title` popups, so the bar height/row position never shifts and hover state does not flicker.
 
 ---
 

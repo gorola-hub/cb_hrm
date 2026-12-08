@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, act } from '@testing-library/react';
 import { AdminDashboard } from '@/components/admin/AdminDashboard';
 import { AttendanceDonutChart } from '@/components/admin/AttendanceDonutChart';
 
@@ -15,7 +15,9 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
       isWeekend: false,
       kpis: {
         totalEmployees: 9,
+        workingCount: 2,
         onShiftCount: 3,
+        presentTodayCount: 6,
         onBreakCount: 1,
         lateCount: 1,
         onLeaveCount: 1,
@@ -33,17 +35,82 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
       },
       donut: {
         totalActive: 9,
-        presentCount: 5,
+        presentCount: 6,
         onLeaveCount: 1,
-        absentCount: 3,
+        absentCount: 2,
         weekOffCount: 0,
       },
-      onShiftAliases: [
+      currentlyWorkingAliases: [
         { userId: 'u1', alias: 'Denver', liveState: 'WORKING', status: 'IN_PROGRESS' },
-        { userId: 'u2', alias: 'Vegas', liveState: 'ON_BREAK', status: 'IN_PROGRESS' },
-        { userId: 'u3', alias: 'Dallas', liveState: 'COMPLETED', status: 'P' },
-        { userId: 'u4', alias: 'Miami', liveState: 'COMPLETED', status: 'HD' },
         { userId: 'u5', alias: 'Austin', liveState: 'WORKING', status: 'IN_PROGRESS' },
+      ],
+      presentTodayEntries: [
+        {
+          userId: 'u1',
+          alias: 'Denver',
+          liveState: 'WORKING',
+          status: 'IN_PROGRESS',
+          firstPunchIn: '2026-12-07T19:00:00+05:30',
+          lastPunchOut: null,
+          netWorkMinutes: 120,
+          completedBreakSeconds: 0,
+          activeBreakStart: null,
+        },
+        {
+          userId: 'u2',
+          alias: 'Vegas',
+          liveState: 'ON_BREAK',
+          status: 'IN_PROGRESS',
+          firstPunchIn: '2026-12-07T19:00:00+05:30',
+          lastPunchOut: null,
+          netWorkMinutes: 100,
+          completedBreakSeconds: 600,
+          activeBreakStart: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
+        },
+        {
+          userId: 'u3',
+          alias: 'Dallas',
+          liveState: 'COMPLETED',
+          status: 'P',
+          firstPunchIn: '2026-12-07T18:30:00+05:30',
+          lastPunchOut: '2026-12-08T03:30:00+05:30',
+          netWorkMinutes: 540,
+          completedBreakSeconds: 0,
+          activeBreakStart: null,
+        },
+        {
+          userId: 'u4',
+          alias: 'Miami',
+          liveState: 'COMPLETED',
+          status: 'HD',
+          firstPunchIn: '2026-12-07T19:00:00+05:30',
+          lastPunchOut: '2026-12-07T23:30:00+05:30',
+          netWorkMinutes: 270,
+          completedBreakSeconds: 0,
+          activeBreakStart: null,
+        },
+        {
+          userId: 'u5',
+          alias: 'Austin',
+          liveState: 'WORKING',
+          status: 'IN_PROGRESS',
+          firstPunchIn: '2026-12-07T19:10:00+05:30',
+          lastPunchOut: null,
+          netWorkMinutes: 110,
+          completedBreakSeconds: 0,
+          activeBreakStart: null,
+        },
+        {
+          userId: 'u10',
+          alias: 'Seattle',
+          liveState: 'ANOMALY_STALE',
+          status: 'ANOMALY_STALE',
+          firstPunchIn: '2026-12-06T19:00:00+05:30',
+          lastPunchOut: null,
+          netWorkMinutes: 0,
+          completedBreakSeconds: 0,
+          activeBreakStart: null,
+        },
       ],
       onBreakEntries: [
         {
@@ -107,7 +174,7 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
     },
   };
 
-  it('TS-ADM-DASH-001: renders 6 KPI cards with Absent, Donut Chart, On-Shift aliases, Break cards, and max-2 request previews with View All', async () => {
+  it('TS-ADM-DASH-001: renders Working + Present Today KPIs, Currently Working card, Donut Chart, symmetric Present Today & Daily Break Summary tables, and max-2 previews', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: () => Promise.resolve(sampleDashboardPayload),
@@ -116,25 +183,41 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
     render(<AdminDashboard />);
 
     await waitFor(() => {
-      expect(screen.getByText('On Shift Now')).toBeInTheDocument();
+      expect(screen.getAllByText('Working').length).toBeGreaterThanOrEqual(1);
     });
 
-    // Absent instead of Offline
+    // Replaced KPI labels
+    expect(screen.queryByText('On Shift Now')).toBeNull();
+    expect(screen.queryByText('Stale / Anomaly')).toBeNull();
+    expect(screen.getAllByText('Present Today').length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText('Absent').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText('Offline')).toBeNull();
 
     // Donut center count
     expect(screen.getByTestId('donut-total-active')).toHaveTextContent('9');
 
-    // On Shift aliases
-    expect(screen.getByText('Denver')).toBeInTheDocument();
-    expect(screen.getByText('Dallas')).toBeInTheDocument();
-    expect(screen.getByText('Miami')).toBeInTheDocument();
+    // Currently Working card shows ONLY Denver and Austin (not Dallas/Miami/Vegas inside Currently Working)
+    const currentlyWorkingCard = screen.getByTestId('currently-working-card');
+    expect(currentlyWorkingCard).toHaveTextContent('Currently Working');
+    expect(currentlyWorkingCard).toHaveTextContent('Denver');
+    expect(currentlyWorkingCard).toHaveTextContent('Austin');
+    expect(currentlyWorkingCard).not.toHaveTextContent('Dallas');
+    expect(currentlyWorkingCard).not.toHaveTextContent('Miami');
+    expect(currentlyWorkingCard).not.toHaveTextContent('Vegas');
 
-    // Currently on break + Total breaks summary
+    // Symmetric Row 3 tables: Present Today (Agent, Status, Shift Time + punch range) & Daily Break Summary
+    const presentTodayCard = screen.getByTestId('present-today-card');
+    expect(presentTodayCard).toHaveTextContent('Denver');
+    expect(presentTodayCard).toHaveTextContent('Dallas');
+    expect(presentTodayCard).toHaveTextContent('Seattle');
+    expect(presentTodayCard).toHaveTextContent('18:30 → 03:30');
+    expect(presentTodayCard).toHaveTextContent('9h 0m 0s');
+
+    const breakSummaryCard = screen.getByTestId('daily-break-summary-card');
+    expect(breakSummaryCard).toHaveTextContent('Daily Break Summary');
+    expect(breakSummaryCard).not.toHaveTextContent('Denver');
+    expect(breakSummaryCard).toHaveTextContent('Vegas');
     expect(screen.getByText('Currently on Breaks')).toBeInTheDocument();
-    expect(screen.getByText('Total Breaks of the Day')).toBeInTheDocument();
-    expect(screen.getAllByText('Vegas').length).toBeGreaterThanOrEqual(2);
 
     // Pending Leave & Regularization previews (attendance + break) with View All links
     expect(screen.getByText('Houston')).toBeInTheDocument();
@@ -159,5 +242,42 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
       />
     );
     expect(screen.getByTestId('donut-total-active')).toHaveTextContent('0');
+  });
+
+  it('TS-ADM-POLL-001: silently polls every 3s when visible and refreshes immediately on window focus', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn().mockImplementation(async () => ({
+        ok: true,
+        json: async () => sampleDashboardPayload,
+      }));
+      global.fetch = fetchMock;
+
+      const countDashCalls = () =>
+        fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/admin/dashboard'))
+          .length;
+
+      render(<AdminDashboard />);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(countDashCalls()).toBe(1);
+
+      // Advance 3 seconds -> automatic silent poll fires (not waiting 30s)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(countDashCalls()).toBe(2);
+
+      // Window focus triggers immediate silent refresh
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await Promise.resolve();
+      });
+      expect(countDashCalls()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

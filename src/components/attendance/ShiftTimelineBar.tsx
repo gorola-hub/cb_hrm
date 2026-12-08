@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   computeShiftStaleDeadlineUtc,
   formatISTTime,
@@ -155,6 +156,11 @@ export function buildTimelineSegments(params: {
   };
 }
 
+interface HoveredSegmentState {
+  segId: string;
+  rect: { left: number; top: number; bottom: number; width: number };
+}
+
 export function ShiftTimelineBar({
   firstPunchIn,
   lastPunchOut,
@@ -166,7 +172,18 @@ export function ShiftTimelineBar({
   compact = false,
   placeholder,
 }: ShiftTimelineBarProps) {
-  const [hovered, setHovered] = useState<TimelineSegment | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<HoveredSegmentState | null>(null);
+
+  useEffect(() => {
+    if (!hoverInfo) return;
+    const clearHover = () => setHoverInfo(null);
+    window.addEventListener('scroll', clearHover, true);
+    window.addEventListener('resize', clearHover);
+    return () => {
+      window.removeEventListener('scroll', clearHover, true);
+      window.removeEventListener('resize', clearHover);
+    };
+  }, [hoverInfo]);
 
   const computed = useMemo(() => {
     if (!firstPunchIn || status === 'LV' || status === 'WO') return null;
@@ -200,15 +217,30 @@ export function ShiftTimelineBar({
   }
 
   const isLive = status === 'IN_PROGRESS' && !lastPunchOut;
+  const hovered = hoverInfo
+    ? (computed.segments.find((s) => s.id === hoverInfo.segId) ?? null)
+    : null;
+
+  const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1200;
+  const tooltipLeft = hoverInfo
+    ? Math.max(120, Math.min(viewportW - 120, hoverInfo.rect.left + hoverInfo.rect.width / 2))
+    : 0;
+  const showBelow = hoverInfo ? hoverInfo.rect.top < 44 : false;
+  const tooltipTop = hoverInfo
+    ? showBelow
+      ? hoverInfo.rect.bottom + 8
+      : hoverInfo.rect.top - 8
+    : 0;
 
   return (
-    <div data-testid="shift-timeline-bar" className="w-full space-y-1 relative">
+    <div data-testid="shift-timeline-bar" className="w-full relative">
       <div className="flex items-center gap-2">
         <span className="text-[11px] font-mono text-muted-foreground shrink-0">
           {computed.startLabel}
         </span>
 
         <div
+          onMouseLeave={() => setHoverInfo(null)}
           className={`flex-1 flex items-stretch overflow-hidden rounded-full bg-secondary border border-border ${
             compact ? 'h-3.5' : 'h-5'
           }`}
@@ -226,11 +258,18 @@ export function ShiftTimelineBar({
               <div
                 key={seg.id}
                 data-segment-type={seg.type}
-                title={tooltip}
                 aria-label={tooltip}
                 style={{ width: `${seg.widthPercent}%` }}
-                onMouseEnter={() => setHovered(seg)}
-                onMouseLeave={() => setHovered((prev) => (prev?.id === seg.id ? null : prev))}
+                onMouseEnter={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setHoverInfo({
+                    segId: seg.id,
+                    rect: { left: r.left, top: r.top, bottom: r.bottom, width: r.width },
+                  });
+                }}
+                onMouseLeave={() =>
+                  setHoverInfo((prev) => (prev?.segId === seg.id ? null : prev))
+                }
                 className={`${colorClass} transition-colors cursor-pointer border-r border-background/40 last:border-r-0`}
               />
             );
@@ -242,29 +281,37 @@ export function ShiftTimelineBar({
         </span>
       </div>
 
-      {hovered && (
-        <div
-          role="tooltip"
-          className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-2 z-30 whitespace-nowrap inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-zinc-900 text-zinc-100 border border-amber-400/40 text-[11px] font-mono shadow-lg"
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              hovered.type === 'break'
-                ? 'bg-rose-500'
-                : isLive
-                  ? 'bg-blue-500'
-                  : 'bg-emerald-500'
-            }`}
-          />
-          <span className="font-semibold">{hovered.label}:</span>
-          <span>
-            {hovered.startIST} → {hovered.endIST}
-          </span>
-          <span className="text-[#ffd700] font-bold">
-            ({formatSecondsAsDuration(hovered.durationSeconds)})
-          </span>
-        </div>
-      )}
+      {hovered &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="tooltip"
+            style={{
+              left: `${tooltipLeft}px`,
+              top: `${tooltipTop}px`,
+              transform: showBelow ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
+            }}
+            className="pointer-events-none fixed z-[9999] whitespace-nowrap inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-zinc-900 text-zinc-100 border border-amber-400/40 text-[11px] font-mono shadow-lg"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                hovered.type === 'break'
+                  ? 'bg-rose-500'
+                  : isLive
+                    ? 'bg-blue-500'
+                    : 'bg-emerald-500'
+              }`}
+            />
+            <span className="font-semibold">{hovered.label}:</span>
+            <span>
+              {hovered.startIST} → {hovered.endIST}
+            </span>
+            <span className="text-[#ffd700] font-bold">
+              ({formatSecondsAsDuration(hovered.durationSeconds)})
+            </span>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

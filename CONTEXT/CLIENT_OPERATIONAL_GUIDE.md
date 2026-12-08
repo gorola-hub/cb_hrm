@@ -189,13 +189,13 @@ All employee onboarding, role assignment, and access deactivation happens in ONE
                                                     +-----------------------------+
 
 
-### Step 1: Admin Dashboard (`/dashboard` for `ADMIN`)
+### Step 1: Admin Dashboard (`/dashboard` for `ADMIN` or permissioned roles)
 - Administrators never punch in or store personal attendance; `/dashboard` presents an executive real-time view (defaulting to `BROKER`, with `ACCOUNTANT` selectable):
-  - **6 KPI Cards:** On Shift Now, On Break, Late Today, On Leave, Stale Anomalies, and **Absent**.
-  - **Attendance Donut Chart:** Center displays total active employees; slices show Present (`WORKING` + `ON_BREAK` + `P` + `HD`), On Leave (`LV`), and Absent (`OFFLINE` + `A` + `ANOMALY_STALE`).
-  - **On Shift Card:** Aliases of everyone who punched in today.
+  - **6 KPI Cards:** **Working** (`IN_PROGRESS` and not on break), On Break, Late Today, On Leave, **Present Today** (all punched-in agents regardless of current/exit status, including `ANOMALY_STALE`), and **Absent**.
+  - **Attendance Donut Chart:** Center displays total active employees; slices show Present (`WORKING` + `ON_BREAK` + `P` + `HD` + `ANOMALY_STALE`), On Leave (`LV`), and Absent (`OFFLINE` + `A`).
+  - **Currently Working Card:** Aliases strictly of agents actively working right now (agents on break move to *Currently on Breaks*; punched-out agents leave the card).
   - **Currently on Breaks Card:** Aliases and live break duration counters.
-  - **Total Breaks of the Day Card:** Alias, total break count, and combined break duration.
+  - **Present Today & Daily Break Summary (Side-by-Side Tables):** Left table lists every punched-in employee (**Agent**, **Status**, **Shift Time** + punch-in/out times); right table shows **Daily Break Summary** (**Agent**, **No. of Breaks**, **Total Duration**) strictly for employees who have taken at least one break today. Both `/dashboard` and `/admin/attendance` refresh silently every 3 seconds when the tab is active.
   - **Pending Request Previews:** Latest 2 Pending Leave Requests and latest 2 Pending Regularization Requests with **View All** links.
 
 ### Step 2: Live Attendance Timeline & Employee Calendars (`/admin/attendance`)

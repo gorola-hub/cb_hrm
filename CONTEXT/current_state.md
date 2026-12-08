@@ -1321,7 +1321,35 @@ Developer pushes to `main` $\rightarrow$ GitHub Actions spins up clean PostgreSQ
 - [x] Run `npm run ci:quality` in `cb_hrm` (`db:verify-migrations && typecheck && lint && test:run && build`) and `npm run db:verify-migrations && npm run typecheck && npm test -- src/tests/hrmPermissionsSeed.test.ts src/tests/verifyMigrations.test.ts` in `cb_crm`.
 - [x] Mark Phase 13 complete in `cb_hrm/CONTEXT/current_state.md` and `cb_crm/CONTEXT/current_state.md`.
 
+---
 
+## 18. Phase 14: Admin Dashboard Live Working/Present Metrics & Timeline Tooltip Fix (TDD — Decision 19)
 
+#### Target Files
+- `src/service/adminAttendance.service.ts` — Compute `workingCount`, `presentTodayCount`, `ANOMALY_STALE`-inclusive `donut.presentCount`, strict `currentlyWorkingAliases` (`WORKING` only), `presentTodayEntries` (with punch-in/out & net shift duration), and `totalBreaksSummary` (strictly `entry.breaks.length > 0`).
+- `src/components/admin/AdminDashboard.tsx` & `src/components/admin/LiveRosterTable.tsx` — Rename KPI #1 to **`Working`**, replace KPI #5 with **`Present Today`**, rename Row 2 card to **`Currently Working`**, convert Row 3 into symmetric side-by-side **`Present Today`** + **`Daily Break Summary`** tables, and add silent 3s visible + `focus`/`visibilitychange` polling (`TS-ADM-POLL-001`).
+- `src/components/attendance/ShiftTimelineBar.tsx` — Render hover tooltips via `document.body` `createPortal` (`position: fixed`, `hoveredSegId` state), removing `space-y-1` and duplicate `title` attributes.
+- `src/tests/adminAttendance.test.ts`, `src/tests/adminDashboardUi.test.tsx` — Unit & component tests (RED → GREEN).
 
+#### Phase 14 TDD Checklist
+- [x] **Step 14.1 (RED):** Add/update failing tests in `src/tests/adminAttendance.test.ts`, `src/tests/adminDashboardUi.test.tsx`, and `src/tests/attendanceCalendarUi.test.tsx` covering `TS-ADM-DASH-001` (`Working` vs `Present Today`, Donut `ANOMALY_STALE`, `Currently Working` strict filter, symmetric `Present Today` & `Daily Break Summary` tables) and `TS-ADM-TL-JITTER-001` (portal tooltip rendering + boundary hover stability).
+- [x] **Step 14.2 (GREEN):** Implement backend snapshot metrics in `adminAttendance.service.ts`, UI updates in `AdminDashboard.tsx`, and portal tooltip fix in `ShiftTimelineBar.tsx`.
+- [x] **Step 14.3 (Verify & Sign-Off):** Run `npm run ci:quality` (`db:verify-migrations && typecheck && lint && test:run && build`) and add final Session Note at the end of `CONTEXT/current_state.md`.
 
+---
+
+## 19. Session Note (2026-12-08 — Phase 14: Admin Dashboard Live Metrics, Near Real-Time Polling & Timeline Hover Fix)
+- **What was completed in this session (TDD — Decision 19):**
+  - **Strict `Working` & `Present Today` Metrics (`src/service/adminAttendance.service.ts`):**
+    - Separated `kpis.workingCount` and `currentlyWorkingAliases` strictly to `liveState === 'WORKING'` (`IN_PROGRESS` and not on break; excludes `ON_BREAK` and punched-out shifts).
+    - Added `kpis.presentTodayCount`, `presentTodayEntries`, and updated the Donut `Present` count to include all real punch-ins (`IN_PROGRESS`, `P`, `HD`, and `ANOMALY_STALE`) while excluding synthetic `LV`, `WO`, and `A` rows.
+    - Kept `totalBreaksSummary` (`Daily Break Summary`) strictly scoped to employees who actually took at least one break (`entry.breaks.length > 0`), avoiding duplication of zero-break agents shown in `Present Today`.
+  - **Admin Dashboard Redesign, Near Real-Time Refresh & `< 1000px` Navbar Hamburger (`src/components/admin/AdminDashboard.tsx`, `src/components/admin/LiveRosterTable.tsx`, `src/components/layout/Navbar.tsx`):**
+    - Renamed Top KPI Card #1 to **`Working`**, replaced `Stale / Anomaly` (KPI Card #5) with **`Present Today`**, and renamed the Row 2 middle card to **`Currently Working`**.
+    - Replaced Row 3 with a symmetric side-by-side (`lg:grid-cols-2`) pair of 3-column tables: **`Present Today`** (`Agent`, `Status`, `Shift Time` with duration above `punchIn → punchOut`/`Live`/`Stale`) and **`Daily Break Summary`** (`Agent`, `No. of Breaks`, `Total Duration`).
+    - Replaced the `30s` polling interval on `/dashboard` and added background auto-refresh to `/admin/attendance` (`LiveRosterTable`) using silent **3-second (`3000ms`) visible polling** plus instant `focus`/`visibilitychange` refresh (no loading-spinner flicker during background updates).
+    - Updated `Navbar.tsx` to collapse desktop page links below `1000px` (`hidden min-[1000px]:flex`) and render a `min-[1000px]:hidden` hamburger menu + slide-down drawer containing **only** the signed-in user's permitted page links (`[Open CRM]` and `UserAvatarDropdown` remain in the header bar).
+  - **Timeline Boundary Hover Jitter Fix (`src/components/attendance/ShiftTimelineBar.tsx`):**
+    - Replaced inline `bottom-full` + `space-y-1` tooltip and native `title` attribute with a `document.body` `createPortal` tooltip (`position: fixed`, viewport-edge flip, `hoveredSegId` state), eliminating scroll-container overflow/row reflow and 1s-tick hover flicker inside `LiveRosterTable`.
+  - **Docs & Verification:** Synchronized `CONTEXT/project_data.md`, `CONTEXT/CLIENT_OPERATIONAL_GUIDE.md`, `CONTEXT/test_scenarios.md`, `CONTEXT/decision_log.md`, and `CONTEXT/current_state.md`; verified with `src/tests/adminAttendance.test.ts`, `src/tests/adminDashboardUi.test.tsx`, `src/tests/attendanceCalendarUi.test.tsx`, and full `npm run ci:quality`.
+- **Not changed / deferred:** No database migrations were required (`cb_hrm` stays at 6 strictly `hrm_*`-scoped migrations).

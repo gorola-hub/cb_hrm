@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
   ArrowRight,
   CalendarClock,
   CalendarOff,
@@ -14,17 +13,20 @@ import {
   LayoutDashboard,
   RefreshCw,
   Timer,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { LiveClock } from '@/components/attendance/LiveClock';
 import { AttendanceDonutChart } from '@/components/admin/AttendanceDonutChart';
-import { formatISTTime, formatSecondsAsDuration } from '@/lib/dateUtils';
+import { computeSpanSeconds, formatISTTime, formatSecondsAsDuration } from '@/lib/dateUtils';
 import { extractApiErrorMessage } from '@/lib/apiError';
 import { usePermissions } from '@/components/providers/PermissionProvider';
 
 interface DashboardKpis {
   totalEmployees: number;
+  workingCount?: number;
   onShiftCount: number;
+  presentTodayCount?: number;
   onBreakCount: number;
   lateCount: number;
   onLeaveCount: number;
@@ -82,6 +84,18 @@ interface PendingRegularizationPreviewItem {
   user: { id: string; name: string; alias: string | null };
 }
 
+interface PresentTodayEntry {
+  userId: string;
+  alias: string;
+  liveState: string;
+  status: string;
+  firstPunchIn: string;
+  lastPunchOut: string | null;
+  netWorkMinutes: number;
+  completedBreakSeconds?: number;
+  activeBreakStart?: string | null;
+}
+
 interface AdminDashboardData {
   workDate: string;
   isWeekend: boolean;
@@ -96,13 +110,65 @@ interface AdminDashboardData {
     absentCount: number;
     weekOffCount: number;
   } | null;
+  currentlyWorkingAliases?: OnShiftAliasItem[];
   onShiftAliases: OnShiftAliasItem[];
+  presentTodayEntries?: PresentTodayEntry[];
   onBreakEntries: OnBreakEntry[];
   totalBreaksSummary: TotalBreakSummaryItem[];
   pendingLeavesPreview: PendingLeavePreviewItem[];
   pendingLeaveCount: number;
   pendingRegularizationsPreview: PendingRegularizationPreviewItem[];
   pendingRegularizationCount: number;
+}
+
+function getPresentStatusMeta(liveState: string, status: string) {
+  if (liveState === 'WORKING') {
+    return {
+      label: 'Working',
+      className:
+        'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+    };
+  }
+  if (liveState === 'ON_BREAK') {
+    return {
+      label: 'On Break',
+      className: 'border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-[#ffd700]',
+    };
+  }
+  if (liveState === 'ANOMALY_STALE' || status === 'ANOMALY_STALE') {
+    return {
+      label: 'Stale',
+      className: 'border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-400',
+    };
+  }
+  if (status === 'HD') {
+    return {
+      label: 'Half Day',
+      className: 'border-orange-500/30 bg-orange-500/15 text-orange-700 dark:text-orange-400',
+    };
+  }
+  return {
+    label: 'Punched Out',
+    className: 'border-sky-500/30 bg-sky-500/15 text-sky-700 dark:text-sky-300',
+  };
+}
+
+function computePresentShiftSeconds(row: PresentTodayEntry, nowMs: number): number {
+  if (row.liveState === 'ANOMALY_STALE' && !row.lastPunchOut) {
+    return Math.max(0, Math.round((row.netWorkMinutes || 0) * 60));
+  }
+  const baseBreakSecs = row.completedBreakSeconds ?? 0;
+  const activeBreakExtra = row.activeBreakStart
+    ? Math.max(0, Math.floor((nowMs - new Date(row.activeBreakStart).getTime()) / 1000))
+    : 0;
+
+  if (!row.lastPunchOut) {
+    const grossSecs = computeSpanSeconds(row.firstPunchIn, null, undefined, nowMs);
+    return Math.max(0, grossSecs - (baseBreakSecs + activeBreakExtra));
+  }
+
+  const grossSecs = computeSpanSeconds(row.firstPunchIn, row.lastPunchOut);
+  return Math.max(0, grossSecs - baseBreakSecs);
 }
 
 function formatLiveSeconds(startIso: string, nowMs: number): string {
@@ -124,34 +190,57 @@ export function AdminDashboard() {
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const fetchDashboard = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const params = new URLSearchParams();
-      if (explicitDate) params.set('date', explicitDate);
-      params.set('roleCodes', selectedRoles.join(','));
+  const fetchDashboard = useCallback(
+    async (silent: boolean = false) => {
+      try {
+        if (!silent) {
+          setLoading(true);
+        }
+        setError(null);
+        const params = new URLSearchParams();
+        if (explicitDate) params.set('date', explicitDate);
+        params.set('roleCodes', selectedRoles.join(','));
 
-      const res = await fetch(`/api/admin/dashboard?${params.toString()}`, {
-        cache: 'no-store',
-      });
-      const json = await res.json();
-      if (res.ok && json.success && json.data) {
-        setData(json.data);
-      } else {
-        setError(extractApiErrorMessage(json.error, 'Failed to load admin dashboard'));
+        const res = await fetch(`/api/admin/dashboard?${params.toString()}`, {
+          cache: 'no-store',
+        });
+        const json = await res.json();
+        if (res.ok && json.success && json.data) {
+          setData(json.data);
+        } else {
+          setError(extractApiErrorMessage(json.error, 'Failed to load admin dashboard'));
+        }
+      } catch {
+        if (!silent) {
+          setError('Network error while loading admin dashboard');
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
       }
-    } catch {
-      setError('Network error while loading admin dashboard');
-    } finally {
-      setLoading(false);
-    }
-  }, [explicitDate, selectedRoles]);
+    },
+    [explicitDate, selectedRoles]
+  );
 
   useEffect(() => {
-    fetchDashboard();
-    const poll = setInterval(fetchDashboard, 30000);
-    return () => clearInterval(poll);
+    fetchDashboard(false);
+
+    const silentRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        fetchDashboard(true);
+      }
+    };
+
+    const poll = setInterval(silentRefresh, 3000);
+    window.addEventListener('focus', silentRefresh);
+    document.addEventListener('visibilitychange', silentRefresh);
+
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener('focus', silentRefresh);
+      document.removeEventListener('visibilitychange', silentRefresh);
+    };
   }, [fetchDashboard]);
 
   useEffect(() => {
@@ -186,10 +275,13 @@ export function AdminDashboard() {
     weekOffCount: 0,
   };
 
+  const workingAliases = data?.currentlyWorkingAliases ?? data?.onShiftAliases ?? [];
+  const presentTodayEntries = data?.presentTodayEntries ?? [];
+
   const kpiCards = [
     {
-      label: 'On Shift Now',
-      value: kpis?.onShiftCount ?? 0,
+      label: 'Working',
+      value: kpis?.workingCount ?? workingAliases.length,
       icon: Activity,
       accent: 'text-emerald-600 dark:text-emerald-400',
     },
@@ -212,10 +304,10 @@ export function AdminDashboard() {
       accent: 'text-sky-600 dark:text-sky-400',
     },
     {
-      label: 'Stale / Anomaly',
-      value: kpis?.staleCount ?? 0,
-      icon: AlertTriangle,
-      accent: 'text-rose-600 dark:text-rose-400',
+      label: 'Present Today',
+      value: kpis?.presentTodayCount ?? presentTodayEntries.length,
+      icon: UserCheck,
+      accent: 'text-emerald-600 dark:text-emerald-400',
     },
     {
       label: 'Absent',
@@ -277,7 +369,7 @@ export function AdminDashboard() {
 
           <button
             type="button"
-            onClick={fetchDashboard}
+            onClick={() => fetchDashboard(false)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-card hover:bg-secondary text-xs font-semibold text-foreground transition cursor-pointer disabled:opacity-50"
           >
@@ -339,45 +431,40 @@ export function AdminDashboard() {
           />
         </div>
 
-        {/* On Shift Today Card */}
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm flex flex-col">
+        {/* Currently Working Card (Strictly WORKING — excludes On Break & Punched Out) */}
+        <div
+          data-testid="currently-working-card"
+          className="rounded-2xl border border-border bg-card p-5 shadow-sm flex flex-col"
+        >
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-emerald-500" />
               <h2 className="text-sm font-bold uppercase tracking-wider text-foreground font-serif">
-                On Shift
+                Currently Working
               </h2>
             </div>
             <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-              {data?.onShiftAliases.length ?? 0}
+              {workingAliases.length}
             </span>
           </div>
 
-          {!data || data.onShiftAliases.length === 0 ? (
+          {!data || workingAliases.length === 0 ? (
             <p className="text-xs text-muted-foreground my-auto text-center py-6">
-              No employees have punched in for this operational date yet.
+              No employees are currently working.
             </p>
           ) : (
             <div className="flex flex-wrap gap-2 content-start">
-              {data.onShiftAliases.map((emp) => {
-                const badgeTone =
-                  emp.liveState === 'ON_BREAK'
-                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-[#ffd700]'
-                    : emp.liveState === 'COMPLETED'
-                      ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-                return (
-                  <span
-                    key={emp.userId}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold ${badgeTone}`}
-                  >
-                    <span>{emp.alias}</span>
-                    {emp.status === 'HD' && (
-                      <span className="text-[10px] font-mono opacity-80">HD</span>
-                    )}
-                  </span>
-                );
-              })}
+              {workingAliases.map((emp) => (
+                <span
+                  key={emp.userId}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
+                >
+                  <span>{emp.alias}</span>
+                  {emp.status === 'HD' && (
+                    <span className="text-[10px] font-mono opacity-80">HD</span>
+                  )}
+                </span>
+              ))}
             </div>
           )}
         </div>
@@ -419,59 +506,138 @@ export function AdminDashboard() {
         </div>
       </div>
 
-      {/* Total Breaks of the Day (Strictly 3 fields: Alias, No. of Breaks, Total Duration) */}
-      <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-amber-500 dark:text-[#ffd700]" />
-            <h2 className="text-sm font-bold uppercase tracking-wider text-foreground font-serif">
-              Total Breaks of the Day
-            </h2>
+      {/* Symmetric Row 3: Present Today & Daily Break Summary */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Present Today Table (Agent, Status, Shift Time + Punch In/Out) */}
+        <div
+          data-testid="present-today-card"
+          className="rounded-2xl border border-border bg-card p-5 shadow-sm flex flex-col"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-emerald-500" />
+              <h2 className="text-sm font-bold uppercase tracking-wider text-foreground font-serif">
+                Present Today
+              </h2>
+              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                {presentTodayEntries.length}
+              </span>
+            </div>
+            <span className="text-xs text-muted-foreground">
+              Agent • Status • Shift time
+            </span>
           </div>
-          <span className="text-xs text-muted-foreground">
-            Alias • No. of breaks • Total duration
-          </span>
+
+          {!data || presentTodayEntries.length === 0 ? (
+            <p className="text-xs text-muted-foreground py-4 text-center my-auto">
+              No employees have punched in for this operational date yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-muted-foreground uppercase tracking-wider">
+                    <th className="py-2 pr-4 font-semibold">Agent</th>
+                    <th className="py-2 px-4 font-semibold">Status</th>
+                    <th className="py-2 pl-4 font-semibold">Shift Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {presentTodayEntries.map((row) => {
+                    const badge = getPresentStatusMeta(row.liveState, row.status);
+                    const shiftSeconds = computePresentShiftSeconds(row, nowMs);
+                    const outLabel = row.lastPunchOut
+                      ? formatISTTime(row.lastPunchOut)
+                      : row.status === 'ANOMALY_STALE' || row.liveState === 'ANOMALY_STALE'
+                        ? 'Stale'
+                        : 'Live';
+                    return (
+                      <tr key={row.userId}>
+                        <td className="py-2.5 pr-4 font-semibold text-foreground">{row.alias}</td>
+                        <td className="py-2.5 px-4">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold border ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pl-4">
+                          <div className="font-mono font-semibold text-foreground">
+                            {formatSecondsAsDuration(shiftSeconds)}
+                          </div>
+                          <div className="text-[11px] font-mono text-muted-foreground">
+                            {formatISTTime(row.firstPunchIn)} → {outLabel}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
-        {!data || data.totalBreaksSummary.length === 0 ? (
-          <p className="text-xs text-muted-foreground py-4 text-center">
-            No break activity recorded yet today.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-muted-foreground uppercase tracking-wider">
-                  <th className="py-2 pr-4 font-semibold">Alias</th>
-                  <th className="py-2 px-4 font-semibold">No. of Breaks</th>
-                  <th className="py-2 pl-4 font-semibold">Total Duration</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
-                {data.totalBreaksSummary.map((row) => {
-                  const baseSeconds =
-                    row.completedBreakSeconds ?? row.completedBreakMinutes * 60;
-                  const activeExtraSeconds = row.activeBreakStart
-                    ? Math.max(
-                        0,
-                        Math.floor((nowMs - new Date(row.activeBreakStart).getTime()) / 1000)
-                      )
-                    : 0;
-                  const totalSeconds = baseSeconds + activeExtraSeconds;
-                  return (
-                    <tr key={row.userId}>
-                      <td className="py-2.5 pr-4 font-semibold text-foreground">{row.alias}</td>
-                      <td className="py-2.5 px-4 font-mono text-foreground">{row.breakCount}</td>
-                      <td className="py-2.5 pl-4 font-mono text-foreground">
-                        {formatSecondsAsDuration(totalSeconds)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        {/* Daily Break Summary (Symmetric 3-col table across all Present Today employees) */}
+        <div
+          data-testid="daily-break-summary-card"
+          className="rounded-2xl border border-border bg-card p-5 shadow-sm flex flex-col"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-amber-500 dark:text-[#ffd700]" />
+              <h2 className="text-sm font-bold uppercase tracking-wider text-foreground font-serif">
+                Daily Break Summary
+              </h2>
+              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#ffd700]">
+                {data?.totalBreaksSummary.length ?? 0}
+              </span>
+            </div>
+            <span className="text-xs text-muted-foreground">
+              Agent • Breaks • Duration
+            </span>
           </div>
-        )}
+
+          {!data || data.totalBreaksSummary.length === 0 ? (
+            <p className="text-xs text-muted-foreground py-4 text-center my-auto">
+              No punched-in break data recorded yet today.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-muted-foreground uppercase tracking-wider">
+                    <th className="py-2 pr-4 font-semibold">Agent</th>
+                    <th className="py-2 px-4 font-semibold">No. of Breaks</th>
+                    <th className="py-2 pl-4 font-semibold">Total Duration</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {data.totalBreaksSummary.map((row) => {
+                    const baseSeconds =
+                      row.completedBreakSeconds ?? row.completedBreakMinutes * 60;
+                    const activeExtraSeconds = row.activeBreakStart
+                      ? Math.max(
+                          0,
+                          Math.floor((nowMs - new Date(row.activeBreakStart).getTime()) / 1000)
+                        )
+                      : 0;
+                    const totalSeconds = baseSeconds + activeExtraSeconds;
+                    return (
+                      <tr key={row.userId}>
+                        <td className="py-2.5 pr-4 font-semibold text-foreground">{row.alias}</td>
+                        <td className="py-2.5 px-4 font-mono text-foreground">{row.breakCount}</td>
+                        <td className="py-2.5 pl-4 font-mono text-foreground">
+                          {formatSecondsAsDuration(totalSeconds)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
         </>
       )}

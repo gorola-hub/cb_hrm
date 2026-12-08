@@ -4,7 +4,9 @@ import {
   getLiveRoster,
   regularizeAttendance,
   getAttendanceAuditLogs,
+  getAdminDashboardSnapshot,
 } from '@/service/adminAttendance.service';
+import { getISTDateString } from '@/lib/dateUtils';
 import { prisma } from '@/lib/prisma';
 
 describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
@@ -417,6 +419,86 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
     await expect(
       getLiveRoster({ date: workDate, roleCodes: ['BROKER', 'OWNER'] })
     ).rejects.toThrow(/admin|owner|forbidden|invalid/i);
+  });
+
+  it('computes strict workingCount (excludes ON_BREAK & COMPLETED), presentTodayCount (includes ANOMALY_STALE, excludes LV), currentlyWorkingAliases, and 0-break rows in totalBreaksSummary', async () => {
+    const workDate = getISTDateString();
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const thirtyMinsAgo = new Date(Date.now() - 30 * 60 * 1000);
+    const yesterdayStale = new Date(Date.now() - 20 * 60 * 60 * 1000);
+
+    const workingRec = await prisma.attendanceRecord.create({
+      data: {
+        userId: brokerId,
+        workDate,
+        firstPunchIn: twoHoursAgo,
+        status: 'IN_PROGRESS',
+      },
+    });
+    const breakRec = await prisma.attendanceRecord.create({
+      data: {
+        userId: broker2Id,
+        workDate,
+        firstPunchIn: twoHoursAgo,
+        status: 'IN_PROGRESS',
+      },
+    });
+    await prisma.breakRecord.create({
+      data: {
+        attendanceRecordId: breakRec.id,
+        breakStart: thirtyMinsAgo,
+      },
+    });
+    await prisma.attendanceRecord.create({
+      data: {
+        userId: accountantId,
+        workDate,
+        firstPunchIn: yesterdayStale,
+        status: 'ANOMALY_STALE',
+      },
+    });
+
+    const snap = await getAdminDashboardSnapshot({
+      date: workDate,
+      roleCodes: ['BROKER', 'ACCOUNTANT'],
+    });
+
+    // Strict working = 1 (brokerId only; broker2Id is ON_BREAK; accountantId is ANOMALY_STALE)
+    expect(snap.kpis?.workingCount).toBe(1);
+    // Present Today includes WORKING + ON_BREAK + ANOMALY_STALE = 3
+    expect(snap.kpis?.presentTodayCount).toBe(3);
+    expect(snap.donut?.presentCount).toBe(3);
+
+    // Currently Working aliases must contain ONLY brokerId
+    expect(snap.currentlyWorkingAliases.map((a) => a.userId)).toEqual([brokerId]);
+
+    // Present Today table includes all 3 punched-in records
+    expect(snap.presentTodayEntries.map((p) => p.userId).sort()).toEqual(
+      [brokerId, broker2Id, accountantId].sort()
+    );
+
+    // Daily Break Summary includes strictly employees who took >= 1 break (broker2Id only)
+    expect(snap.totalBreaksSummary.map((b) => b.userId)).toEqual([broker2Id]);
+    expect(snap.totalBreaksSummary[0]?.breakCount).toBe(1);
+
+    // Punched-out COMPLETED shift leaves Currently Working but stays in Present Today
+    await prisma.attendanceRecord.update({
+      where: { id: workingRec.id },
+      data: {
+        lastPunchOut: new Date(),
+        grossMinutes: 120,
+        netWorkMinutes: 120,
+        status: 'P',
+      },
+    });
+    const afterOut = await getAdminDashboardSnapshot({
+      date: workDate,
+      roleCodes: ['BROKER', 'ACCOUNTANT'],
+    });
+    expect(afterOut.kpis?.workingCount).toBe(0);
+    expect(afterOut.currentlyWorkingAliases).toHaveLength(0);
+    expect(afterOut.kpis?.presentTodayCount).toBe(3);
+    expect(afterOut.presentTodayEntries).toHaveLength(3);
   });
 });
 
