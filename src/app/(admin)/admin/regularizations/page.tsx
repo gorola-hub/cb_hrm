@@ -5,11 +5,24 @@ import { Coffee, FileCheck2 } from 'lucide-react';
 import { AdminRegularizationTable } from '@/components/admin/AdminRegularizationTable';
 import { AdminBreakRegularizationTable } from '@/components/admin/AdminBreakRegularizationTable';
 import { AdminAuditLogTable } from '@/components/admin/AdminAuditLogTable';
+import { usePermissions } from '@/components/providers/PermissionProvider';
 
 type RegularizationsTab = 'REQUESTS' | 'AUDIT';
 
 export default function AdminRegularizationsPage() {
-  const [activeTab, setActiveTab] = useState<RegularizationsTab>('REQUESTS');
+  const { hasPermission } = usePermissions();
+  const canEditRegularizations = hasPermission('attendance:edit');
+  const canViewAudit = hasPermission('attendance:audit-log');
+
+  const availableTabs: RegularizationsTab[] = [
+    ...(canEditRegularizations ? (['REQUESTS'] as const) : []),
+    ...(canViewAudit ? (['AUDIT'] as const) : []),
+  ];
+
+  const [selectedTab, setSelectedTab] = useState<RegularizationsTab>('REQUESTS');
+  const activeTab: RegularizationsTab | null = availableTabs.includes(selectedTab)
+    ? selectedTab
+    : (availableTabs[0] ?? null);
 
   return (
     <div className="space-y-6">
@@ -24,41 +37,47 @@ export default function AdminRegularizationsPage() {
           </p>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Regularization sections"
-          className="inline-flex items-center gap-1.5 bg-secondary p-1 rounded-full border border-border self-start sm:self-auto"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'REQUESTS'}
-            onClick={() => setActiveTab('REQUESTS')}
-            className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer font-serif ${
-              activeTab === 'REQUESTS'
-                ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
+        {availableTabs.length > 0 && (
+          <div
+            role="tablist"
+            aria-label="Regularization sections"
+            className="inline-flex items-center gap-1.5 bg-secondary p-1 rounded-full border border-border self-start sm:self-auto"
           >
-            Regularization Requests
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'AUDIT'}
-            onClick={() => setActiveTab('AUDIT')}
-            className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer font-serif ${
-              activeTab === 'AUDIT'
-                ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            Audit History
-          </button>
-        </div>
+            {canEditRegularizations && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'REQUESTS'}
+                onClick={() => setSelectedTab('REQUESTS')}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer font-serif ${
+                  activeTab === 'REQUESTS'
+                    ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Regularization Requests
+              </button>
+            )}
+            {canViewAudit && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'AUDIT'}
+                onClick={() => setSelectedTab('AUDIT')}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer font-serif ${
+                  activeTab === 'AUDIT'
+                    ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Audit History
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {activeTab === 'REQUESTS' && (
+      {activeTab === 'REQUESTS' && canEditRegularizations && (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
           <section aria-label="Attendance Regularizations" className="space-y-3 min-w-0">
             <div className="flex items-center gap-2 pb-1 border-b border-border/70">
@@ -82,7 +101,7 @@ export default function AdminRegularizationsPage() {
         </div>
       )}
 
-      {activeTab === 'AUDIT' && <AdminAuditLogTable />}
+      {activeTab === 'AUDIT' && canViewAudit && <AdminAuditLogTable scope="ATTENDANCE" />}
     </div>
   );
 }

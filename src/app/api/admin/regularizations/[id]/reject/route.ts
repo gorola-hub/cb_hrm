@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { rejectRegularizationRequest } from '@/service/regularization.service';
 
 export async function POST(
@@ -7,7 +7,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { user, response } = await requireAdminUser();
+    const { user, response } = await requirePermission('attendance:edit');
     if (response || !user) return response!;
 
     const { id } = await context.params;

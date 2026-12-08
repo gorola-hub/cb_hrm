@@ -398,7 +398,7 @@ All API endpoints and form validations must return standardized JSON error envel
   2. Admin sees pending badge increment in `Navbar`, opens `/admin/regularizations`, and clicks `[Approve]`.
 - **Then:**
   - Request is created with `status = PENDING`.
-  - On Admin approval inside `prisma.$transaction`: any open break is closed at `04:00 IST`, `hrm_attendance_records` updates `lastPunchOut`, `grossMinutes`, `totalBreakMinutes`, `netWorkMinutes`, `status = P`, `isRegularized = true`; an immutable `hrm_attendance_audit_logs` record is created (`adminId`, `previousValues`, `newValues`, `reason`); request transitions to `APPROVED` (`reviewedBy`, `reviewedAt`).
+  - On Admin approval inside `prisma.$transaction`: any open break is closed at `04:00 IST`, `hrm_attendance_records` updates `lastPunchOut`, `grossMinutes`, `totalBreakMinutes`, `netWorkMinutes`, `status = P`, `isRegularized = true`; an immutable `hrm_attendance_audit_logs` record is created (`actorId`, `previousValues`, `newValues`, `reason`); request transitions to `APPROVED` (`reviewedBy`, `reviewedAt`).
 
 #### `TS-REQ-REG-002`: Submit Regularization for Unpunched Absent (`A`) Weekday
 - **Given:** Broker missed punching in on `2026-12-04` (`status = A`, `attendanceRecordId = null`).
@@ -463,7 +463,7 @@ All API endpoints and form validations must return standardized JSON error envel
 #### `TS-BRK-REG-001`: Employee Break Regularization Request (`ADD` / `EDIT` / `DELETE`) on Closed & `ANOMALY_STALE` Shifts
 - **Given:** Broker worked `19:00–04:00` (`P` or `ANOMALY_STALE`) with an unclosed or inaccurate break (`Break #1: 21:00 -> null`).
 - **When:** Broker opens `DayDetailModal`, selects **Request Break Regularization**, chooses `EDIT` (setting `21:00–21:25`) or `ADD` (`01:00–01:15`), enters reason, submits `POST /api/break-regularizations`, and Admin approves on Tab 2 (`Break Requests`) of `/admin/regularizations`.
-- **Then:** `hrm_break_records` syncs inside `prisma.$transaction`, `totalBreakMinutes` and `netWorkMinutes` recalculate cleanly, immutable field-level rows are written to `hrm_attendance_audit_logs` (`category = "BREAK"`, `adminId`, `changedByRole`, `fieldChanged`, `oldValue`, `newValue`), and `<ShiftTimelineBar />` + *Itemized Break Audit Trail* reflect the updated break.
+- **Then:** `hrm_break_records` syncs inside `prisma.$transaction`, `totalBreakMinutes` and `netWorkMinutes` recalculate cleanly, immutable field-level rows are written to `hrm_attendance_audit_logs` (`category = "BREAK"`, `actorId`, `changedByRole`, `fieldChanged`, `oldValue`, `newValue`), and `<ShiftTimelineBar />` + *Itemized Break Audit Trail* reflect the updated break.
 
 #### `TS-BRK-REG-002`: Separate Break Regularization During Active `IN_PROGRESS` Shift
 - **Given:** Broker is currently `IN_PROGRESS` (punched in `18:30 IST`, `lastPunchOut = null`) and wants to log or correct a break mid-shift.
@@ -479,7 +479,7 @@ All API endpoints and form validations must return standardized JSON error envel
   - Overlapping an existing break on the same shift → `400 REG_OVERLAPPING_BREAKS`.
   - Duplicate `PENDING` break request for the same `(userId, breakRecordId)` or identical `ADD` → `409 REG_DUPLICATE_PENDING`.
   - Non-admin attempting `POST /api/admin/break-regularizations/[id]/approve`, `POST /api/admin/attendance/regularize`, or `GET /api/admin/audit-logs` → `403 AUTH_FORBIDDEN`.
-  - `ADMIN` performing a direct edit or approving/rejecting any Attendance or Break request writes **one immutable `hrm_attendance_audit_logs` row per actually changed field** (minute-precision comparison, no false diffs from sub-minute truncation, no derived `Total Break Minutes` row when break intervals changed, and mandatory `reason` on rejections even when `attendanceRecordId` is null) recording `adminId` (actor user ID), `changedByRole`, `employeeId`, `category`, `source` (`DIRECT_EDIT` | `REQUEST_APPROVAL` | `REQUEST_REJECTION`), `workDate`, `fieldChanged`, `oldValue`, `newValue`, `reason`, and `createdAt`; `GET /api/admin/audit-logs` exposes these strictly read-only with no update/delete endpoints.
+  - `ADMIN` (or permitted `attendance:edit` actor) performing a direct edit or approving/rejecting any Attendance or Break request writes **one immutable `hrm_attendance_audit_logs` row per actually changed field** (minute-precision comparison, no false diffs from sub-minute truncation, no derived `Total Break Minutes` row when break intervals changed, and mandatory `reason` on rejections even when `attendanceRecordId` is null) recording `actorId` (actor user ID), `changedByRole`, `employeeId`, `category`, `source` (`DIRECT_EDIT` | `REQUEST_APPROVAL` | `REQUEST_REJECTION`), `workDate`, `fieldChanged`, `oldValue`, `newValue`, `reason`, and `createdAt`; `GET /api/admin/audit-logs` exposes these strictly read-only with no update/delete endpoints.
 
 #### `TS-BRK-REG-004`: Admin Direct Break Editing in `AttendanceEditModal` & 2-Tab `/admin/regularizations`
 - **Given:** Admin opens `AttendanceEditModal` (from `/admin/attendance` OR Employee Calendar `DayDetailModal`), or opens `/admin/regularizations`.
@@ -487,5 +487,79 @@ All API endpoints and form validations must return standardized JSON error envel
   1. Admin adds/modifies/removes break intervals inside `AttendanceEditModal` and saves.
   2. Admin views `/admin/regularizations` Tab 1 (**Regularization Requests**, displaying Attendance Regularizations and Break Regularizations side-by-side in separate columns) and switches to Tab 2 (**Audit History (Read-Only)**).
 - **Then:** Direct save atomically syncs `hrm_break_records` + writes field-level `hrm_attendance_audit_logs` rows; Tab 2 displays timestamp, employee, actor name + role, category badge (`ATTENDANCE`/`BREAK`), field changed, original value, new value, and reason with zero edit/delete actions.
+
+---
+
+### 2.15 Leave & Leave Balance Audit Pipeline + Granular HRM RBAC (`TS-LV-AUD`, `TS-RBAC-HRM`)
+
+#### `TS-LV-AUD-001`: Leave Request Approval & Rejection Audit Logging (`LEAVE`)
+- **Given:** Employee (`BROKER`) submits a `PENDING` Paid Leave request for `2026-12-10` to `2026-12-11` (`2` working days).
+- **When:**
+  1. Reviewer (`ADMIN` or role granted `leave:approve`) approves via `POST /api/admin/leaves/[id]/approve` (with optional `adminNotes`).
+  2. Another `PENDING` leave request is rejected via `POST /api/admin/leaves/[id]/reject` (requiring non-empty `adminNotes`; blank reason → `400 LV_EMPTY_REASON` and zero audit rows).
+- **Then:**
+  - Approval marks weekdays `LV` and atomically writes an immutable `hrm_attendance_audit_logs` row with `category = "LEAVE"`, `source = "REQUEST_APPROVAL"`, `actorId = reviewer.id`, `changedByRole`, `employeeId`, `attendanceRecordId = null`, `workDate = startDate`, `oldValue` summarizing `PENDING (PAID: 2026-12-10 -> 2026-12-11, 2d)`, `newValue = "APPROVED"`, and `reason`.
+  - Rejection writes an immutable `hrm_attendance_audit_logs` row with `category = "LEAVE"`, `source = "REQUEST_REJECTION"`, `newValue = "REJECTED"`, and `reason = adminNotes` (attempting duplicate rejection on an already-reviewed request fails `400 LV_INVALID_STATUS` with zero duplicate audit rows).
+
+#### `TS-LV-AUD-002`: Manual Leave Balance Adjustment Mandatory Reason & Exact-Change Audit Logging (`LEAVE_BALANCE`)
+- **Given:** Employee has `LeaveBalance` for FY `2026` (`adjustedDays = 0`).
+- **When / Then:**
+  - Submitting `PUT /api/admin/leave-balances/adjust` with empty/whitespace `notes` → `400 LV_EMPTY_REASON` (zero DB update, zero audit rows); `AdminLeaveBalancesManager` modal enforces mandatory reason.
+  - Submitting an adjustment changing `adjustedDays` from `0` to `2.5` with `notes = "Comp-off granted for weekend migration"` → `200 OK`, updates balance, and writes one `hrm_attendance_audit_logs` row (`category = "LEAVE_BALANCE"`, `source = "DIRECT_EDIT"`, `actorId`, `changedByRole`, `employeeId`, `fieldChanged = "PAID Adjusted Days (FY 2026)"`, `oldValue = "0d"`, `newValue = "2.5d"`, `reason`).
+  - Edge case (No-op save): Re-saving identical `adjustedDays` / `entitledDays` (e.g., changing only `notes` or identical values) does NOT write false diff rows for unchanged numeric fields.
+
+#### `TS-LV-AUD-003`: Carry-Forward Rollover Audit Logging & Idempotency (`CARRY_FORWARD`)
+- **Given:** Active employees have unused FY `2025` carry-forward-eligible leave (`4d` for Employee A, `0d` for Employee B).
+- **When:** Reviewer (`leave:manage-balances`) runs `POST /api/admin/leave-balances/carry-forward` (`2025 -> 2026`), and then re-runs the exact same rollover immediately afterward.
+- **Then:**
+  - First run writes a `LEAVE_BALANCE` (`source = "CARRY_FORWARD"`) audit log row ONLY for Employee A (`0d -> 4d`, `actorId`, `changedByRole`) — skipping Employee B (`0d -> 0d` unchanged).
+  - Second idempotent run detects `prevCarried === carried` and writes **zero** duplicate audit rows.
+
+#### `TS-LV-AUD-004`: `/admin/leaves` 4-Tab UI & Audit History Scoping
+- **Given:** Audit ledger contains both `ATTENDANCE`/`BREAK` rows and `LEAVE`/`LEAVE_BALANCE` rows.
+- **When:** Permitted user (`leave:audit-log`) switches to the **`Audit History`** tab on `/admin/leaves`.
+- **Then:** `/admin/leaves` queries `GET /api/admin/audit-logs?category=LEAVE_ALL` (or `LEAVE,LEAVE_BALANCE`), rendering only Leave & Leave Balance audit rows (with `LEAVE` / `LEAVE_BALANCE` filter pills, search, actor + role badge, before/after values, and mandatory reason), cleanly separated from `/admin/regularizations` (`ATTENDANCE` + `BREAK`).
+
+#### `TS-RBAC-HRM-001`: CRM-Synced Live Permission Enforcement Across Regularization, Leave & Audit APIs
+- **Given:** Non-admin role (e.g., custom `HR` or `BROKER`) with varying combinations of `attendance:view-all`, `attendance:edit`, `attendance:audit-log`, `leave:approve`, `leave:manage-balances`, `leave:manage-types`, and `leave:audit-log` in `role_permissions`.
+- **When / Then:**
+  - Missing `attendance:edit` → `403 AUTH_FORBIDDEN` on `/api/admin/regularizations/**`, `/api/admin/break-regularizations/**`, and `/api/admin/attendance/regularize`.
+  - Holding `attendance:edit` → `200 OK` on both regularization queue approval/rejection AND direct `AttendanceEditModal` (`POST /api/admin/attendance/regularize`).
+  - Missing `leave:approve` → `403` on `/api/admin/leaves/**`; missing `leave:manage-balances` → `403` on `/api/admin/leave-balances/**`; missing `leave:manage-types` → `403` on `/api/admin/leave-types/**` (`POST`/`PATCH`/`DELETE`), while `GET /api/leave-types` remains accessible to leave applicants.
+  - Missing `attendance:view-all` → `403` on `/api/admin/attendance` and `/api/admin/attendance/employee/[userId]/monthly`.
+
+#### `TS-RBAC-HRM-002`: Category-Scoped Audit Ledger Gate (`GET /api/admin/audit-logs` & `[id]/audit-logs`)
+- **When / Then:**
+  - User with ONLY `attendance:audit-log` (lacking `leave:audit-log`):
+    - `GET /api/admin/audit-logs?category=ATTENDANCE` or `BREAK` → `200 OK`.
+    - `GET /api/admin/audit-logs?category=LEAVE` or `LEAVE_BALANCE` → `403 AUTH_FORBIDDEN`.
+    - `GET /api/admin/audit-logs` (no category) → `200 OK` returning **strictly** `ATTENDANCE` & `BREAK` rows (never leaking `LEAVE` / `LEAVE_BALANCE` rows).
+  - User with ONLY `leave:audit-log` (lacking `attendance:audit-log`):
+    - `GET /api/admin/audit-logs?category=LEAVE` → `200 OK`; `category=ATTENDANCE` or `BREAK` or `GET /api/admin/attendance/[id]/audit-logs` → `403 AUTH_FORBIDDEN`; unfiltered `GET /api/admin/audit-logs` returns **strictly** `LEAVE` & `LEAVE_BALANCE` rows.
+  - User with neither audit permission → `403 AUTH_FORBIDDEN` on `GET /api/admin/audit-logs` and `/api/admin/attendance/[id]/audit-logs`.
+
+#### `TS-RBAC-HRM-003`: Scoped Admin Dashboard Payload (`GET /api/admin/dashboard`)
+- **Given:** User has `leave:approve` ONLY (lacks `attendance:view-all` and `attendance:edit`), or `attendance:view-all` ONLY.
+- **When:** `GET /api/admin/dashboard` is called.
+- **Then:** User with no admin permissions receives `403 AUTH_FORBIDDEN`; user with partial permissions receives only the slices they are permitted to see (`pendingLeavesPreview` / `pendingLeaveCount` only if `leave:approve`; `pendingRegularizationsPreview` / `pendingRegularizationCount` only if `attendance:edit`; roster KPIs/donut/breaks only if `attendance:view-all`).
+
+#### `TS-RBAC-HRM-004`: Non-`ADMIN` Self-Action Safeguard
+- **Given:** A non-`ADMIN` user (e.g., `HR`) holds `attendance:edit`, `leave:approve`, and `leave:manage-balances`.
+- **When:** That user attempts to approve/reject their own regularization/break-regularization request, approve/reject their own leave request, direct-regularize their own attendance (`userId === actor.id`), or adjust their own leave balance (`userId === actor.id`).
+- **Then:** Backend rejects every self-action with `403 SELF_ACTION_FORBIDDEN` (`ADMIN` retains bypass as needed).
+
+#### `TS-RBAC-HRM-005`: Frontend SSR & Client Hiding (Zero Unauthorized Links, Tabs, or Action Buttons)
+- **When / Then:**
+  - `Navbar` displays only links & pending badges matching `grantedPermissions` (e.g., user with `leave:approve` + `leave:audit-log` sees `Leave Approvals` link + badge, NOT `Attendance`, `Shifts`, or `Regularizations`).
+  - Navigating directly to `/admin/regularizations` without (`attendance:edit` or `attendance:audit-log`) or `/admin/leaves` without any leave-admin permission redirects via SSR to `/dashboard`.
+  - User with `attendance:edit` ONLY (no `attendance:audit-log`) visiting `/admin/regularizations` sees ONLY `Regularization Requests` (no `Audit History` tab), and in `LiveRosterTable` sees `[Regularize]` without `[Audit]`.
+  - User with `attendance:view-all` ONLY (no `attendance:edit`, no `attendance:audit-log`) visiting `/admin/attendance` & `EmployeeCalendarModal` -> `DayDetailModal` sees calendar/timeline read-only without `[Regularize]`, `[Audit]`, or `Regularize Attendance & Breaks`.
+  - `/admin/leaves` hides `Leave Requests`, `Leave Types`, `Employee Balances`, and `Audit History` tabs dynamically based on permissions and defaults to the first permitted tab.
+
+#### `TS-RBAC-HRM-006`: Live Permission Revocation & IP Gate Precedence
+- **Given:** A user holds `leave:approve` in `role_permissions` and signs in, then Admin revokes `leave:approve` in CRM `role_permissions`.
+- **When:** The user makes an immediate API call (`POST /api/admin/leaves/[id]/approve`) without signing out/in.
+- **Then:** Backend immediately enforces the live DB check and returns `403 AUTH_FORBIDDEN`. If the user connects from an unauthorized IP (without `settings:ip-restrictions`), IP enforcement still rejects first with `403 IP_RESTRICTED` even when they hold HRM admin permissions.
+
 
 

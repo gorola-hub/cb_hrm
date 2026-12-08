@@ -149,7 +149,7 @@ export async function rejectBreakRegularizationRequestRecord(
       attendanceRecordId: request.attendanceRecordId,
       workDate: request.workDate,
       employeeId: request.userId,
-      adminId,
+      actorId: adminId,
       source: 'REQUEST_REJECTION',
       reason: adminNotes,
       previousValues: {
@@ -331,7 +331,7 @@ export async function approveBreakRegularizationInTransaction(params: {
       attendanceRecordId: updatedAtt.id,
       workDate: updatedAtt.workDate,
       employeeId: params.employeeId,
-      adminId: params.adminId,
+      actorId: params.adminId,
       source: 'REQUEST_APPROVAL',
       reason: params.reason,
       previousValues,

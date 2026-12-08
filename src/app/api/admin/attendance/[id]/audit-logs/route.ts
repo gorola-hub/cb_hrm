@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { getAttendanceAuditLogs } from '@/service/adminAttendance.service';
 
 export async function GET(
@@ -7,7 +7,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('attendance:audit-log');
     if (response) return response;
 
     const { id } = await context.params;

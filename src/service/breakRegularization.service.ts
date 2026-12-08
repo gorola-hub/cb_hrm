@@ -12,6 +12,7 @@ import {
   findPendingBreakRegularization,
   rejectBreakRegularizationRequestRecord,
 } from '@/repository/breakRegularization.repository';
+import { isNonAdminSelfAction } from '@/service/permission.service';
 
 export interface SubmitBreakRegularizationInput {
   attendanceRecordId: string;
@@ -268,6 +269,17 @@ export async function approveBreakRegularizationRequest(
     };
   }
 
+  if (await isNonAdminSelfAction(adminId, existingReq.userId)) {
+    return {
+      success: false as const,
+      error: {
+        code: 'SELF_ACTION_FORBIDDEN',
+        message: 'You cannot approve your own break regularization request.',
+        status: 403,
+      },
+    };
+  }
+
   if (existingReq.status !== 'PENDING') {
     return {
       success: false as const,
@@ -367,6 +379,17 @@ export async function rejectBreakRegularizationRequest(
         code: 'REG_NOT_FOUND',
         message: 'Break regularization request not found.',
         status: 404,
+      },
+    };
+  }
+
+  if (await isNonAdminSelfAction(adminId, existingReq.userId)) {
+    return {
+      success: false as const,
+      error: {
+        code: 'SELF_ACTION_FORBIDDEN',
+        message: 'You cannot reject your own break regularization request.',
+        status: 403,
       },
     };
   }

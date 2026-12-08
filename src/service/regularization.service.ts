@@ -14,6 +14,7 @@ import {
   rejectRegularizationRequestRecord,
 } from '@/repository/regularization.repository';
 import { prepareRegularizationTx } from '@/service/adminAttendance.service';
+import { isNonAdminSelfAction } from '@/service/permission.service';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -225,6 +226,17 @@ export async function approveRegularizationRequest(
     };
   }
 
+  if (await isNonAdminSelfAction(adminId, existingReq.userId)) {
+    return {
+      success: false as const,
+      error: {
+        code: 'SELF_ACTION_FORBIDDEN',
+        message: 'You cannot approve your own regularization request.',
+        status: 403,
+      },
+    };
+  }
+
   const finalPunchIn =
     overrides?.requestedPunchIn !== undefined
       ? parseTimestamp(overrides.requestedPunchIn)
@@ -322,6 +334,17 @@ export async function rejectRegularizationRequest(
         code: 'REG_EMPTY_REASON',
         message: 'A valid reason is required when submitting or rejecting a regularization request.',
         status: 400,
+      },
+    };
+  }
+
+  if (await isNonAdminSelfAction(adminId, existingReq.userId)) {
+    return {
+      success: false as const,
+      error: {
+        code: 'SELF_ACTION_FORBIDDEN',
+        message: 'You cannot reject your own regularization request.',
+        status: 403,
       },
     };
   }

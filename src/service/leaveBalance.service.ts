@@ -14,6 +14,7 @@ import {
   upsertLeaveBalance,
 } from '@/repository/leaveBalance.repository';
 import { findActiveUserLeaveRequestsForYear } from '@/repository/leave.repository';
+import { isNonAdminSelfAction } from '@/service/permission.service';
 
 export interface EmployeeLeaveBalanceView {
   leaveType: LeaveTypeConfig;
@@ -198,10 +199,34 @@ export async function adjustEmployeeLeaveBalance(input: {
   entitledDays?: number;
   adjustedDays?: number;
   notes?: string | null;
+  actorId?: string;
 }): Promise<
   | { success: true; balance: LeaveBalance & { leaveType: LeaveTypeConfig } }
   | { success: false; error: { code: string; message: string; status?: number } }
 > {
+  const trimmedNotes = (input.notes ?? '').trim();
+  if (!trimmedNotes) {
+    return {
+      success: false,
+      error: {
+        code: 'LV_EMPTY_REASON',
+        message: 'A valid reason/note is required when adjusting leave balances.',
+        status: 400,
+      },
+    };
+  }
+
+  if (input.actorId && (await isNonAdminSelfAction(input.actorId, input.userId))) {
+    return {
+      success: false,
+      error: {
+        code: 'SELF_ACTION_FORBIDDEN',
+        message: 'You cannot adjust your own leave balance.',
+        status: 403,
+      },
+    };
+  }
+
   const leaveType = await findLeaveTypeById(input.leaveTypeId);
   if (!leaveType) {
     return {
@@ -222,9 +247,11 @@ export async function adjustEmployeeLeaveBalance(input: {
   const accruedDays = leaveType.isPaid
     ? calculateMonthlyAccruedPaidLeaves(userRecord?.dateOfJoining, input.year)
     : 0;
-  const nextStoredEntitled = input.entitledDays ?? existing?.entitledDays ?? 0;
+  const prevEntitled = existing?.entitledDays ?? 0;
+  const prevAdjusted = existing?.adjustedDays ?? 0;
+  const nextStoredEntitled = input.entitledDays ?? prevEntitled;
   const currentCarried = existing?.carriedForwardDays ?? 0;
-  const nextAdjusted = input.adjustedDays ?? existing?.adjustedDays ?? 0;
+  const nextAdjusted = input.adjustedDays ?? prevAdjusted;
 
   if (nextStoredEntitled < 0 || accruedDays + currentCarried + nextAdjusted < 0) {
     return {
@@ -237,15 +264,26 @@ export async function adjustEmployeeLeaveBalance(input: {
     };
   }
 
-  const balance = await upsertLeaveBalance({
-    userId: input.userId,
-    leaveTypeId: input.leaveTypeId,
-    year: input.year,
-    entitledDays: nextStoredEntitled,
-    carriedForwardDays: currentCarried,
-    adjustedDays: nextAdjusted,
-    notes: input.notes !== undefined ? input.notes : existing?.notes ?? null,
-  });
+  const balance = await upsertLeaveBalance(
+    {
+      userId: input.userId,
+      leaveTypeId: input.leaveTypeId,
+      year: input.year,
+      entitledDays: nextStoredEntitled,
+      carriedForwardDays: currentCarried,
+      adjustedDays: nextAdjusted,
+      notes: trimmedNotes,
+    },
+    input.actorId
+      ? {
+          actorId: input.actorId,
+          leaveTypeCode: leaveType.code,
+          prevEntitled,
+          prevAdjusted,
+          reason: trimmedNotes,
+        }
+      : undefined
+  );
 
   return { success: true, balance };
 }
@@ -257,7 +295,8 @@ export async function adjustEmployeeLeaveBalance(input: {
 export async function runCarryForwardRollover(
   fromYear: number,
   toYear: number,
-  targetUserId?: string
+  targetUserId?: string,
+  actorId?: string
 ): Promise<
   | { success: true; fromYear: number; toYear: number; processedUsers: number }
   | { success: false; error: { code: string; message: string; status?: number } }
@@ -286,13 +325,22 @@ export async function runCarryForwardRollover(
         ? Math.min(unused, Math.max(0, item.leaveType.maxCarryForwardDays))
         : 0;
 
-      await upsertCarriedForward({
-        userId: user.id,
-        leaveTypeId: item.leaveType.id,
-        year: toYear,
-        defaultEntitledDays: 0,
-        carriedForwardDays: carried,
-      });
+      await upsertCarriedForward(
+        {
+          userId: user.id,
+          leaveTypeId: item.leaveType.id,
+          year: toYear,
+          defaultEntitledDays: 0,
+          carriedForwardDays: carried,
+        },
+        actorId
+          ? {
+              actorId,
+              fromYear,
+              leaveTypeCode: item.leaveType.code,
+            }
+          : undefined
+      );
     }
   }
 

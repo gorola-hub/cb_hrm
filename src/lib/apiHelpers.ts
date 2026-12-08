@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { getClientIp } from '@/lib/ipUtils';
 import { isAccessAllowedFromIp } from '@/service/ipRestriction.service';
+import { hasAnyPermission, hasPermission } from '@/service/permission.service';
 
 export function errorResponse(code: string, message: string, status: number = 400) {
   return NextResponse.json(
@@ -69,6 +70,59 @@ export async function requireAdminUser(requestHeaders?: Headers) {
       ),
     };
   }
+  return { user, response: null };
+}
+
+/**
+ * Enforces authentication, IP restriction (first), and a live DB permission check in `role_permissions`.
+ * `ADMIN` always bypasses permission grants (after passing auth & IP checks).
+ */
+export async function requirePermission(permissionCode: string, requestHeaders?: Headers) {
+  const { user, response } = await requireAuthenticatedUser(requestHeaders);
+  if (response || !user) {
+    return { user: null, response };
+  }
+
+  const allowed = await hasPermission(user.id, permissionCode);
+  if (!allowed) {
+    return {
+      user: null,
+      response: errorResponse(
+        'AUTH_FORBIDDEN',
+        `Permission '${permissionCode}' is required to perform this action.`,
+        403
+      ),
+    };
+  }
+
+  return { user, response: null };
+}
+
+/**
+ * Enforces authentication, IP restriction (first), and at least one live DB permission grant in `role_permissions`.
+ * `ADMIN` always bypasses permission grants (after passing auth & IP checks).
+ */
+export async function requireAnyPermission(
+  permissionCodes: readonly string[],
+  requestHeaders?: Headers
+) {
+  const { user, response } = await requireAuthenticatedUser(requestHeaders);
+  if (response || !user) {
+    return { user: null, response };
+  }
+
+  const allowed = await hasAnyPermission(user.id, permissionCodes);
+  if (!allowed) {
+    return {
+      user: null,
+      response: errorResponse(
+        'AUTH_FORBIDDEN',
+        'You do not have permission to perform this action.',
+        403
+      ),
+    };
+  }
+
   return { user, response: null };
 }
 

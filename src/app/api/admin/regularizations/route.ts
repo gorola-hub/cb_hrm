@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { RegularizationStatus } from '@prisma/client';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { listAdminRegularizations } from '@/service/regularization.service';
 
 const VALID_STATUSES: RegularizationStatus[] = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'];
 
 export async function GET(request: Request) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('attendance:edit');
     if (response) return response;
 
     const { searchParams } = new URL(request.url);

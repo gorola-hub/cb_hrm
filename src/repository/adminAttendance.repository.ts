@@ -241,7 +241,7 @@ export interface RegularizeAttendanceTxParams {
   isLate: boolean;
   lateMinutes: number;
   status: AttendanceStatus;
-  adminId: string;
+  actorId: string;
   changedByRole?: string;
   source?: 'DIRECT_EDIT' | 'REQUEST_APPROVAL';
   previousValues: Prisma.InputJsonValue;
@@ -256,7 +256,7 @@ export interface RegularizeAttendanceTxParams {
 }
 
 export interface AuditFieldDiffEntry {
-  category: 'ATTENDANCE' | 'BREAK';
+  category: 'ATTENDANCE' | 'BREAK' | 'LEAVE' | 'LEAVE_BALANCE';
   fieldChanged: string;
   oldValue: string | null;
   newValue: string | null;
@@ -289,9 +289,9 @@ export async function writeFieldAuditLogsTx(
     attendanceRecordId: string | null;
     workDate?: string | null;
     employeeId: string;
-    adminId: string;
+    actorId: string;
     changedByRole?: string;
-    source: 'DIRECT_EDIT' | 'REQUEST_APPROVAL' | 'REQUEST_REJECTION';
+    source: 'DIRECT_EDIT' | 'REQUEST_APPROVAL' | 'REQUEST_REJECTION' | 'CARRY_FORWARD';
     reason: string;
     previousValues: Prisma.InputJsonValue;
     newValues: Prisma.InputJsonValue;
@@ -301,7 +301,7 @@ export async function writeFieldAuditLogsTx(
   let actorRole = params.changedByRole;
   if (!actorRole) {
     const actor = await tx.user.findUnique({
-      where: { id: params.adminId },
+      where: { id: params.actorId },
       select: { role: { select: { code: true } } },
     });
     actorRole = actor?.role?.code ?? 'ADMIN';
@@ -326,7 +326,7 @@ export async function writeFieldAuditLogsTx(
         attendanceRecordId: params.attendanceRecordId,
         workDate: params.workDate ?? null,
         employeeId: params.employeeId,
-        adminId: params.adminId,
+        actorId: params.actorId,
         changedByRole: actorRole,
         category: diff.category,
         source: params.source,
@@ -338,7 +338,7 @@ export async function writeFieldAuditLogsTx(
         reason: params.reason,
       },
       include: {
-        admin: {
+        actor: {
           select: {
             id: true,
             name: true,
@@ -649,7 +649,7 @@ export async function applyRegularizationTx(
     attendanceRecordId: record.id,
     workDate: record.workDate,
     employeeId: params.userId,
-    adminId: params.adminId,
+    actorId: params.actorId,
     changedByRole: params.changedByRole,
     source: params.source ?? 'DIRECT_EDIT',
     reason: params.reason,
@@ -669,7 +669,7 @@ export async function findAuditLogsByAttendanceId(attendanceRecordId: string) {
   return prisma.attendanceAuditLog.findMany({
     where: { attendanceRecordId },
     include: {
-      admin: {
+      actor: {
         select: {
           id: true,
           name: true,
@@ -688,16 +688,21 @@ export async function findAuditLogsByAttendanceId(attendanceRecordId: string) {
 
 export async function findAuditLogsLedger(filters?: {
   employeeId?: string;
-  adminId?: string;
+  actorId?: string;
   category?: string;
+  categories?: string[];
   workDate?: string;
   limit?: number;
 }) {
   return prisma.attendanceAuditLog.findMany({
     where: {
       ...(filters?.employeeId ? { employeeId: filters.employeeId } : {}),
-      ...(filters?.adminId ? { adminId: filters.adminId } : {}),
-      ...(filters?.category ? { category: filters.category } : {}),
+      ...(filters?.actorId ? { actorId: filters.actorId } : {}),
+      ...(filters?.category
+        ? { category: filters.category }
+        : filters?.categories && filters.categories.length > 0
+          ? { category: { in: filters.categories } }
+          : {}),
       ...(filters?.workDate
         ? {
             OR: [
@@ -708,7 +713,7 @@ export async function findAuditLogsLedger(filters?: {
         : {}),
     },
     include: {
-      admin: {
+      actor: {
         select: {
           id: true,
           name: true,

@@ -31,7 +31,7 @@ model User {
   leaveBalances              LeaveBalance[]
   leaveRequests              LeaveRequest[]               @relation("EmployeeLeaves")
   reviewedLeaves             LeaveRequest[]               @relation("ReviewedLeaves")
-  attendanceAuditLogs        AttendanceAuditLog[]         @relation("AdminAuditLogs")
+  attendanceAuditLogs        AttendanceAuditLog[]         @relation("ActorAuditLogs")
   employeeAuditTargets       AttendanceAuditLog[]         @relation("EmployeeAuditTargets")
   regularizationRequests     RegularizationRequest[]      @relation("EmployeeRegularizations")
   reviewedRegularizations    RegularizationRequest[]      @relation("ReviewedRegularizations")
@@ -293,7 +293,7 @@ model AttendanceAuditLog {
   id                 String   @id @default(cuid())
   attendanceRecordId String?
   employeeId         String?
-  adminId            String
+  actorId            String
   changedByRole      String?
   category           String   @default("ATTENDANCE")
   source             String   @default("DIRECT_EDIT")
@@ -308,7 +308,7 @@ model AttendanceAuditLog {
 
   attendanceRecord AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
   employee         User?             @relation("EmployeeAuditTargets", fields: [employeeId], references: [id])
-  admin            User              @relation("AdminAuditLogs", fields: [adminId], references: [id])
+  actor            User              @relation("ActorAuditLogs", fields: [actorId], references: [id])
 
   @@index([attendanceRecordId])
   @@index([employeeId, createdAt])

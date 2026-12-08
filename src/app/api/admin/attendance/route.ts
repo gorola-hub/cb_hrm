@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { ALLOWED_ATTENDANCE_ROLES } from '@/lib/constants';
 import { DisallowedRosterRoleError, getLiveRoster } from '@/service/adminAttendance.service';
 
@@ -7,7 +7,7 @@ const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: Request) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('attendance:view-all');
     if (response) return response;
 
     const { searchParams } = new URL(request.url);

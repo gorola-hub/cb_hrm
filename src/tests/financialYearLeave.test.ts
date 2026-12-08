@@ -200,6 +200,7 @@ describe('Financial Year (April - March) Leave Accrual & Rollover', () => {
       leaveTypeId: paidLeaveId,
       year: 2027,
       adjustedDays: 1,
+      notes: 'Grant +1 adjustment for cross-FY test',
     });
 
     const crossFyOk = await submitLeaveRequest(brokerId, {
@@ -235,6 +236,7 @@ describe('Financial Year (April - March) Leave Accrual & Rollover', () => {
       leaveTypeId: paidLeaveId,
       year: 2026,
       adjustedDays: 2,
+      notes: 'Grant +2 adjustment for carry-forward test',
     });
 
     await runCarryForwardRollover(2026, 2027, brokerId);
@@ -270,6 +272,7 @@ describe('Financial Year (April - March) Leave Accrual & Rollover', () => {
       leaveTypeId: paidLeaveId,
       year: 2027,
       adjustedDays: 1,
+      notes: 'Grant +1 adjustment for cross-FY balance check',
     });
 
     // 1) APPROVED leave in Feb 2027 (3 weekdays: 2027-02-10..12) -> deducts 3 from FY 2026-27

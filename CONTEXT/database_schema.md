@@ -279,24 +279,24 @@ Official corporate public holidays recognized by Capital Bridge.
 ---
 
 ### 4.7 `hrm_attendance_audit_logs`
-Immutable, append-only audit ledger recording all manual administrative/HR edits, approved regularizations, and rejected regularization requests (both Attendance and Break changes, with `attendanceRecordId` nullable so absent-day rejections and future Leave audits fit in the same table).
+Immutable, append-only audit ledger recording all manual administrative/HR edits, approved regularizations, rejected requests, and leave/balance changes across Attendance, Breaks, Leave Requests, and Leave Balances (`attendanceRecordId` is nullable so absent-day rejections and leave/balance entries live in the same table).
 
 | Column Name | Type | Constraints | Description |
 |---|---|---|---|
 | `id` | String | Primary Key, `@default(cuid())` | Unique audit record ID |
-| `attendanceRecordId`| String | Nullable, Foreign Key $\rightarrow$ `hrm_attendance_records.id`, `onDelete: SetNull` | Optional target attendance record ID (null for absent-day rejections or future leave logs) |
-| `employeeId` | String | Nullable, Foreign Key $\rightarrow$ `users.id` | Employee whose attendance or break was modified |
-| `adminId` | String | Foreign Key $\rightarrow$ `users.id` | Actor user ID (`users.id`) performing the edit, approval, or rejection |
+| `attendanceRecordId`| String | Nullable, Foreign Key $\rightarrow$ `hrm_attendance_records.id`, `onDelete: SetNull` | Optional target attendance record ID (null for absent-day rejections, leave requests, and balance changes) |
+| `employeeId` | String | Nullable, Foreign Key $\rightarrow$ `users.id` | Employee whose attendance, break, leave, or balance was affected |
+| `actorId` | String | Foreign Key $\rightarrow$ `users.id` | Exact user ID (`users.id`) performing the edit, approval, rejection, or rollover (renamed from `adminId` in Decision 18) |
 | `changedByRole` | String | Nullable | Snapshot of actor role code (e.g. `ADMIN`, future `HR`) |
-| `category` | String | Non-null, Default: `"ATTENDANCE"` | `"ATTENDANCE"` or `"BREAK"` |
-| `source` | String | Non-null, Default: `"DIRECT_EDIT"` | `"DIRECT_EDIT"`, `"REQUEST_APPROVAL"`, or `"REQUEST_REJECTION"` |
-| `workDate` | String | Nullable | Target IST business date `"YYYY-MM-DD"` (supports filtering when `attendanceRecordId` is null) |
-| `fieldChanged` | String | Nullable | Specific field, break interval, or request changed (e.g. `First Punch-In`, `Status`, `Break #1`, `Regularization Request`) |
+| `category` | String | Non-null, Default: `"ATTENDANCE"` | `"ATTENDANCE"`, `"BREAK"`, `"LEAVE"`, or `"LEAVE_BALANCE"` |
+| `source` | String | Non-null, Default: `"DIRECT_EDIT"` | `"DIRECT_EDIT"`, `"REQUEST_APPROVAL"`, `"REQUEST_REJECTION"`, or `"CARRY_FORWARD"` |
+| `workDate` | String | Nullable | Target IST business date `"YYYY-MM-DD"` (leave start date or attendance shift date) |
+| `fieldChanged` | String | Nullable | Specific field, break interval, leave request, or balance field changed |
 | `oldValue` | String | Nullable, `@db.Text` | Original human-readable field value before change |
-| `newValue` | String | Nullable, `@db.Text` | Updated human-readable field value after change (or `REJECTED`) |
-| `previousValues` | Json | Non-null | JSON snapshot of record/request state before action |
-| `newValues` | Json | Non-null | JSON snapshot of record/request state after action |
-| `reason` | String | Non-null | Mandatory administrative/HR explanation or rejection reason |
+| `newValue` | String | Nullable, `@db.Text` | Updated human-readable field value after change (or `APPROVED` / `REJECTED`) |
+| `previousValues` | Json | Non-null | JSON snapshot of record/request/balance state before action |
+| `newValues` | Json | Non-null | JSON snapshot of record/request/balance state after action |
+| `reason` | String | Non-null | Mandatory explanation or rejection reason |
 | `createdAt` | DateTime | Default: `now()` | Timestamp of modification |
 
 - **Indexes:** `@@index([attendanceRecordId])`, `@@index([employeeId, createdAt])`, `@@index([category, createdAt])`, `@@index([workDate, createdAt])`
@@ -384,7 +384,7 @@ model User {
   leaveBalances           LeaveBalance[]
   leaveRequests           LeaveRequest[]          @relation("EmployeeLeaves")
   reviewedLeaves          LeaveRequest[]          @relation("ReviewedLeaves")
-  attendanceAuditLogs     AttendanceAuditLog[]    @relation("AdminAuditLogs")
+  attendanceAuditLogs     AttendanceAuditLog[]    @relation("ActorAuditLogs")
   regularizationRequests  RegularizationRequest[] @relation("EmployeeRegularizations")
   reviewedRegularizations RegularizationRequest[] @relation("ReviewedRegularizations")
 
@@ -641,7 +641,7 @@ model AttendanceAuditLog {
   id                 String   @id @default(cuid())
   attendanceRecordId String?
   employeeId         String?
-  adminId            String
+  actorId            String
   changedByRole      String?
   category           String   @default("ATTENDANCE")
   source             String   @default("DIRECT_EDIT")
@@ -656,7 +656,7 @@ model AttendanceAuditLog {
 
   attendanceRecord AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
   employee         User?             @relation("EmployeeAuditTargets", fields: [employeeId], references: [id])
-  admin            User              @relation("AdminAuditLogs", fields: [adminId], references: [id])
+  actor            User              @relation("ActorAuditLogs", fields: [actorId], references: [id])
 
   @@index([attendanceRecordId])
   @@index([employeeId, createdAt])

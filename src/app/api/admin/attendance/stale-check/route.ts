@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { markStaleShifts } from '@/service/adminAttendance.service';
 
 export async function POST(request: Request) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('attendance:edit');
     if (response) return response;
 
     const body = await request.json().catch(() => ({}));

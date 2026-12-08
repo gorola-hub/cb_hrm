@@ -280,6 +280,7 @@ describe('Phase 7.5: Dynamic Leave Types, Per-Employee Balances & Edge Cases', (
         leaveTypeId: paid.id,
         year: 2026,
         adjustedDays: -7,
+        notes: 'Test reduction to 2 days',
       });
 
       // Requesting 3 days fails with LV_INSUFFICIENT_BALANCE
@@ -340,6 +341,7 @@ describe('Phase 7.5: Dynamic Leave Types, Per-Employee Balances & Edge Cases', (
         leaveTypeId: paid.id,
         year: 2026,
         adjustedDays: -9,
+        notes: 'Cross-FY 2026 reduction',
       });
       expect(adj26.success).toBe(true);
 
@@ -360,6 +362,7 @@ describe('Phase 7.5: Dynamic Leave Types, Per-Employee Balances & Edge Cases', (
         leaveTypeId: paid.id,
         year: 2027,
         adjustedDays: 1,
+        notes: 'Cross-FY 2027 addition',
       });
       expect(adj27.success).toBe(true);
 
@@ -405,6 +408,7 @@ describe('Phase 7.5: Dynamic Leave Types, Per-Employee Balances & Edge Cases', (
         leaveTypeId: paid.id,
         year: 2026,
         adjustedDays: -8,
+        notes: 'Balance reduction before leave review test',
       });
 
       const approve = await approveLeaveRequest(req.leave.id, adminId);

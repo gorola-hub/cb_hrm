@@ -5,11 +5,29 @@ import { ShieldAlert } from 'lucide-react';
 import { AdminLeaveTable } from '@/components/leaves/AdminLeaveTable';
 import { AdminLeaveTypesManager } from '@/components/leaves/AdminLeaveTypesManager';
 import { AdminLeaveBalancesManager } from '@/components/leaves/AdminLeaveBalancesManager';
+import { AdminAuditLogTable } from '@/components/admin/AdminAuditLogTable';
+import { usePermissions } from '@/components/providers/PermissionProvider';
 
-type AdminLeaveTab = 'requests' | 'types' | 'balances';
+type AdminLeaveTab = 'requests' | 'types' | 'balances' | 'audit';
 
 export default function AdminLeavesPage() {
-  const [activeTab, setActiveTab] = useState<AdminLeaveTab>('requests');
+  const { hasPermission } = usePermissions();
+  const canApprove = hasPermission('leave:approve');
+  const canManageTypes = hasPermission('leave:manage-types');
+  const canManageBalances = hasPermission('leave:manage-balances');
+  const canViewAudit = hasPermission('leave:audit-log');
+
+  const tabs: Array<{ id: AdminLeaveTab; label: string }> = [
+    ...(canApprove ? [{ id: 'requests' as const, label: 'Leave Requests' }] : []),
+    ...(canManageTypes ? [{ id: 'types' as const, label: 'Leave Types' }] : []),
+    ...(canManageBalances ? [{ id: 'balances' as const, label: 'Employee Balances' }] : []),
+    ...(canViewAudit ? [{ id: 'audit' as const, label: 'Audit History' }] : []),
+  ];
+
+  const [selectedTab, setSelectedTab] = useState<AdminLeaveTab>('requests');
+  const activeTab: AdminLeaveTab | null = tabs.some((t) => t.id === selectedTab)
+    ? selectedTab
+    : (tabs[0]?.id ?? null);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300 pb-12">
@@ -22,37 +40,34 @@ export default function AdminLeavesPage() {
             </h1>
           </div>
           <p className="text-sm text-muted-foreground mt-1 font-serif">
-            Review leave requests, configure leave types, and manage employee quotas & carry-forward.
+            Review leave requests, configure leave types, manage employee quotas, and inspect leave audit logs.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 bg-secondary p-1 rounded-full border border-border">
-          {(
-            [
-              { id: 'requests', label: 'Leave Requests' },
-              { id: 'types', label: 'Leave Types' },
-              { id: 'balances', label: 'Employee Balances' },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer font-serif ${
-                activeTab === t.id
-                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        {tabs.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 bg-secondary p-1 rounded-full border border-border">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSelectedTab(t.id)}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer font-serif ${
+                  activeTab === t.id
+                    ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {activeTab === 'requests' && <AdminLeaveTable />}
-      {activeTab === 'types' && <AdminLeaveTypesManager />}
-      {activeTab === 'balances' && <AdminLeaveBalancesManager />}
+      {activeTab === 'requests' && canApprove && <AdminLeaveTable />}
+      {activeTab === 'types' && canManageTypes && <AdminLeaveTypesManager />}
+      {activeTab === 'balances' && canManageBalances && <AdminLeaveBalancesManager />}
+      {activeTab === 'audit' && canViewAudit && <AdminAuditLogTable scope="LEAVE" />}
     </div>
   );
 }

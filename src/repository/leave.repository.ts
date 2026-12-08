@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { getFinancialYearDateRange } from '@/lib/dateUtils';
 import { LeaveStatus } from '@prisma/client';
+import { writeFieldAuditLogsTx } from '@/repository/adminAttendance.repository';
 
 const leaveInclude = {
   leaveType: {
@@ -140,16 +141,22 @@ export async function cancelLeaveRequest(id: string) {
 
 export async function approveLeaveInTransaction(
   id: string,
-  adminId: string,
+  actorId: string,
   workDates: string[],
   adminNotes?: string
 ) {
   return prisma.$transaction(async (tx) => {
+    const actor = await tx.user.findUnique({
+      where: { id: actorId },
+      select: { role: { select: { code: true } } },
+    });
+    const changedByRole = actor?.role?.code ?? 'ADMIN';
+
     const updatedLeave = await tx.leaveRequest.update({
       where: { id },
       data: {
         status: 'APPROVED',
-        reviewedBy: adminId,
+        reviewedBy: actorId,
         reviewedAt: new Date(),
         adminNotes: adminNotes ?? null,
       },
@@ -188,20 +195,98 @@ export async function approveLeaveInTransaction(
       }
     }
 
+    const oldSummary = `PENDING (${updatedLeave.leaveType.code}: ${updatedLeave.startDate} -> ${updatedLeave.endDate}, ${workDates.length}d)`;
+    await writeFieldAuditLogsTx(tx, {
+      attendanceRecordId: null,
+      workDate: updatedLeave.startDate,
+      employeeId: updatedLeave.userId,
+      actorId,
+      changedByRole,
+      source: 'REQUEST_APPROVAL',
+      reason: adminNotes?.trim() || 'Leave request approved',
+      previousValues: {
+        status: 'PENDING',
+        leaveType: updatedLeave.leaveType.code,
+        startDate: updatedLeave.startDate,
+        endDate: updatedLeave.endDate,
+        workingDays: workDates.length,
+      },
+      newValues: {
+        status: 'APPROVED',
+        reviewedBy: actorId,
+        adminNotes: adminNotes ?? null,
+      },
+      diffs: [
+        {
+          category: 'LEAVE',
+          fieldChanged: 'Status',
+          oldValue: oldSummary,
+          newValue: 'APPROVED',
+        },
+      ],
+    });
+
     return updatedLeave;
   });
 }
 
-export async function rejectLeaveRequest(id: string, adminId: string, adminNotes: string) {
-  return prisma.leaveRequest.update({
-    where: { id },
-    data: {
-      status: 'REJECTED',
-      reviewedBy: adminId,
-      reviewedAt: new Date(),
-      adminNotes,
-    },
-    include: leaveInclude,
+export async function rejectLeaveRequest(
+  id: string,
+  actorId: string,
+  adminNotes: string,
+  workDatesCount?: number
+) {
+  return prisma.$transaction(async (tx) => {
+    const actor = await tx.user.findUnique({
+      where: { id: actorId },
+      select: { role: { select: { code: true } } },
+    });
+    const changedByRole = actor?.role?.code ?? 'ADMIN';
+
+    const updatedLeave = await tx.leaveRequest.update({
+      where: { id },
+      data: {
+        status: 'REJECTED',
+        reviewedBy: actorId,
+        reviewedAt: new Date(),
+        adminNotes,
+      },
+      include: leaveInclude,
+    });
+
+    const dayLabel = workDatesCount !== undefined ? `, ${workDatesCount}d` : '';
+    const oldSummary = `PENDING (${updatedLeave.leaveType.code}: ${updatedLeave.startDate} -> ${updatedLeave.endDate}${dayLabel})`;
+    await writeFieldAuditLogsTx(tx, {
+      attendanceRecordId: null,
+      workDate: updatedLeave.startDate,
+      employeeId: updatedLeave.userId,
+      actorId,
+      changedByRole,
+      source: 'REQUEST_REJECTION',
+      reason: adminNotes,
+      previousValues: {
+        status: 'PENDING',
+        leaveType: updatedLeave.leaveType.code,
+        startDate: updatedLeave.startDate,
+        endDate: updatedLeave.endDate,
+        ...(workDatesCount !== undefined ? { workingDays: workDatesCount } : {}),
+      },
+      newValues: {
+        status: 'REJECTED',
+        reviewedBy: actorId,
+        adminNotes,
+      },
+      diffs: [
+        {
+          category: 'LEAVE',
+          fieldChanged: 'Status',
+          oldValue: oldSummary,
+          newValue: 'REJECTED',
+        },
+      ],
+    });
+
+    return updatedLeave;
   });
 }
 

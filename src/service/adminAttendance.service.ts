@@ -33,6 +33,7 @@ import {
   RegularizeAttendanceTxParams,
 } from '@/repository/adminAttendance.repository';
 import { findAllLeaves } from '@/repository/leave.repository';
+import { isNonAdminSelfAction } from '@/service/permission.service';
 import {
   countPendingRegularizations,
   findAllRegularizations,
@@ -567,7 +568,7 @@ export async function prepareRegularizationTx(params: {
       isLate,
       lateMinutes,
       status: finalStatus,
-      adminId: params.adminId,
+      actorId: params.adminId,
       source: params.source ?? 'DIRECT_EDIT',
       previousValues,
       reason: params.reason,
@@ -636,6 +637,17 @@ export async function regularizeAttendance(adminId: string, input: RegularizeAtt
     };
   }
 
+  if (await isNonAdminSelfAction(adminId, targetUserId)) {
+    return {
+      success: false as const,
+      error: {
+        code: 'SELF_ACTION_FORBIDDEN',
+        message: 'You cannot regularize your own attendance record.',
+        status: 403,
+      },
+    };
+  }
+
   if (!existing) {
     const userExists = await findUserSummaryById(targetUserId);
     if (!userExists) {
@@ -677,10 +689,27 @@ export async function regularizeAttendance(adminId: string, input: RegularizeAtt
   };
 }
 
+export interface DashboardScopeOptions {
+  includeAttendanceView?: boolean;
+  includeRegularizations?: boolean;
+  includeLeaves?: boolean;
+}
+
 /**
  * Builds the Admin Dashboard snapshot (KPIs, Donut chart, On-Shift aliases, Break cards, and top-2 pending previews).
  */
-export async function getAdminDashboardSnapshot(filters: LiveRosterFilters = {}) {
+export async function getAdminDashboardSnapshot(
+  filters: LiveRosterFilters = {},
+  scope: DashboardScopeOptions = {
+    includeAttendanceView: true,
+    includeRegularizations: true,
+    includeLeaves: true,
+  }
+) {
+  const includeAttendanceView = scope.includeAttendanceView ?? true;
+  const includeRegularizations = scope.includeRegularizations ?? true;
+  const includeLeaves = scope.includeLeaves ?? true;
+
   const [
     rosterData,
     pendingLeavesAll,
@@ -689,12 +718,16 @@ export async function getAdminDashboardSnapshot(filters: LiveRosterFilters = {})
     pendingRegCount,
     pendingBreakRegCount,
   ] = await Promise.all([
-    getLiveRoster(filters),
-    findAllLeaves('PENDING'),
-    findAllRegularizations({ status: 'PENDING', limit: 2 }),
-    findAllBreakRegularizations({ status: 'PENDING', limit: 2 }),
-    countPendingRegularizations(),
-    countPendingBreakRegularizations(),
+    includeAttendanceView ? getLiveRoster(filters) : Promise.resolve(null),
+    includeLeaves ? findAllLeaves('PENDING') : Promise.resolve([]),
+    includeRegularizations
+      ? findAllRegularizations({ status: 'PENDING', limit: 2 })
+      : Promise.resolve([]),
+    includeRegularizations
+      ? findAllBreakRegularizations({ status: 'PENDING', limit: 2 })
+      : Promise.resolve([]),
+    includeRegularizations ? countPendingRegularizations() : Promise.resolve(0),
+    includeRegularizations ? countPendingBreakRegularizations() : Promise.resolve(0),
   ]);
 
   const pendingRegsPreview = [
@@ -749,7 +782,7 @@ export async function getAdminDashboardSnapshot(filters: LiveRosterFilters = {})
     activeBreakStart: Date | null;
   }> = [];
 
-  for (const entry of rosterData.roster) {
+  for (const entry of rosterData?.roster ?? []) {
     const displayAlias = entry.user.alias?.trim() || entry.user.name;
 
     if (
@@ -809,17 +842,19 @@ export async function getAdminDashboardSnapshot(filters: LiveRosterFilters = {})
   }
 
   return {
-    workDate: rosterData.workDate,
-    isWeekend: rosterData.isWeekend,
-    kpis: rosterData.kpis,
-    filtersMeta: rosterData.filtersMeta,
-    donut: {
-      totalActive: rosterData.roster.length,
-      presentCount,
-      onLeaveCount,
-      absentCount,
-      weekOffCount,
-    },
+    workDate: rosterData?.workDate ?? (filters.date || getISTDateString()),
+    isWeekend: rosterData?.isWeekend ?? false,
+    kpis: rosterData ? rosterData.kpis : null,
+    filtersMeta: rosterData ? rosterData.filtersMeta : null,
+    donut: rosterData
+      ? {
+          totalActive: rosterData.roster.length,
+          presentCount,
+          onLeaveCount,
+          absentCount,
+          weekOffCount,
+        }
+      : null,
     onShiftAliases,
     onBreakEntries,
     totalBreaksSummary,
@@ -833,8 +868,9 @@ export async function getAdminDashboardSnapshot(filters: LiveRosterFilters = {})
 
 export async function getAuditLogsLedger(filters?: {
   employeeId?: string;
-  adminId?: string;
+  actorId?: string;
   category?: string;
+  categories?: string[];
   workDate?: string;
   limit?: number;
 }) {

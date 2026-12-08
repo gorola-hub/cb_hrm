@@ -205,16 +205,19 @@ All employee onboarding, role assignment, and access deactivation happens in ONE
 
 ### Step 3: Regularizations, Break Requests & Audit History (`/admin/regularizations`)
 - Employees submit **Attendance Regularization** (missed punch-in/out on closed/stale/absent days) or **Break Regularization** (`ADD` / `EDIT` / `DELETE` break intervals, including mid-shift while `IN_PROGRESS`) directly from any calendar day modal.
-- Notification badge in the header alerts Admin across two tabs on `/admin/regularizations`:
-  1. **Regularization Requests (Side-by-Side Columns):**
-     - **Attendance Regularizations (Left Column):** Review/adjust punch times and click **[Approve]** or **[Reject]** (mandatory admin reason).
-     - **Break Regularizations (Right Column):** Review/adjust break intervals (`breakStart` / `breakEnd`) and click **[Approve]** or **[Reject]** (mandatory admin reason).
-  2. **Audit History (Read-Only):** Permanent immutable table showing **who** made each regularization change or rejection (`Admin` / future `HR`), **which field**, **original value**, **new value** (including `REJECTED`), and **reason**.
+- Notification badge in the header alerts permitted reviewers (`attendance:edit`) across up to two permission-gated tabs on `/admin/regularizations`:
+  1. **Regularization Requests (`attendance:edit`):**
+     - **Attendance Regularizations (Left Column):** Review/adjust punch times and click **[Approve]** or **[Reject]** (mandatory reason).
+     - **Break Regularizations (Right Column):** Review/adjust break intervals (`breakStart` / `breakEnd`) and click **[Approve]** or **[Reject]** (mandatory reason).
+  2. **Audit History (`attendance:audit-log`):** Permanent immutable table showing **who** made each regularization change or rejection (`actor` + `changedByRole`), **which field**, **original value**, **new value** (including `REJECTED`), and **reason**.
 
-### Step 4: Notification Bell & Leave Approvals (`/admin/leaves`)
-- Notification Bell in header alerts Admin to new leave requests.
-- Admin reviews reason and clicks [Approve] or [Reject].
-- Upon Approval: System AUTOMATICALLY marks those dates as [LV - On Leave] on the employee's attendance record so they are not flagged absent.
+### Step 4: Notification Bell, Leave Management & Leave Audit History (`/admin/leaves`)
+- Notification Bell in header alerts permitted reviewers (`leave:approve`) to new leave requests.
+- Up to four permission-gated tabs appear on `/admin/leaves` depending on the user's CRM-assigned permissions:
+  1. **Leave Requests (`leave:approve`):** Review reason and click **[Approve]** (marks weekday attendance as `LV` + logs to Audit History) or **[Reject]** (mandatory reason + logs to Audit History).
+  2. **Leave Types (`leave:manage-types`):** Create, edit, or deactivate leave types.
+  3. **Employee Balances (`leave:manage-balances`):** Adjust employee quotas (**mandatory** reason required, logged to Audit History) and run year-end Carry-Forward Rollover (logged to Audit History).
+  4. **Audit History (`leave:audit-log`):** Read-only ledger of all Leave Request approvals/rejections (`LEAVE`) and Leave Balance adjustments/rollovers (`LEAVE_BALANCE`).
 
 ### Step 5: Shift Master (`/admin/shifts`)
 - Manage shifts (17:00, 17:30, 18:00, 18:30, 19:00, 19:30, 9-hour standard windows).

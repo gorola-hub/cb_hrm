@@ -133,22 +133,25 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
   - Submitting and approving Paid Leave requests evaluates accrued Paid Leave up to the requested leave's `endDate` Financial Year month for each Financial Year segment (`Apr 1 – Mar 31`; e.g., on Nov 28 with 2 accrued days so far, a `Nov 29 – Dec 1` 3-day request succeeds against December's cumulative accrual, while `Mar 30 – Apr 2` splits across two consecutive Financial Years), immediately deducting from available/used balance (`LV_INSUFFICIENT_BALANCE` if insufficient; cancelling a `PENDING` request restores availability). Unpaid (`isPaid = false`) leave types, if created by Admin, bypass balance ceilings.
 - Overlapping active (`PENDING` or `APPROVED`) leave applications for the same date range are rejected (`LV_OVERLAPPING_REQUEST`).
 
-#### Rule BR-LV-002: Automatic Attendance Updating on Approval
-- When an Administrator approves a leave request (`status = APPROVED`), the system automatically ensures attendance records for all dates within the inclusive `[startDate, endDate]` range (excluding Saturdays/Sundays) are set to status `LV`.
+#### Rule BR-LV-002: Automatic Attendance Updating & Audit Logging for Leaves & Balances
+- When an authorized reviewer (`leave:approve`) approves a leave request (`status = APPROVED`), the system automatically ensures attendance records for all dates within the inclusive `[startDate, endDate]` range (excluding Saturdays/Sundays) are set to status `LV`, and writes an immutable `LEAVE` (`REQUEST_APPROVAL`) entry to `hrm_attendance_audit_logs` (`actorId`, `changedByRole`, `employeeId`, `workDate = startDate`).
+- Rejecting a leave request (`leave:approve`) requires a non-empty `adminNotes` reason (`LV_EMPTY_REASON`) and writes an immutable `LEAVE` (`REQUEST_REJECTION`) entry to `hrm_attendance_audit_logs`.
+- Manual Leave Balance adjustments (`leave:manage-balances`) require a **mandatory** non-empty `notes` reason (`400 LV_EMPTY_REASON`), and both manual adjustments (`DIRECT_EDIT`) and year-end Carry-Forward Rollovers (`CARRY_FORWARD`) write immutable `LEAVE_BALANCE` rows to `hrm_attendance_audit_logs` only when values actually change.
+- Non-`ADMIN` actors are blocked (`403`) from approving/rejecting their own leave requests or adjusting their own leave balances.
 - If an employee later punches in on an approved leave date, the punch overrides `LV` to `IN_PROGRESS` and subsequently evaluates based on hours worked.
 
 #### Rule BR-REG-001: Admin & HR Regularization Audit Trail (Read-Only Ledger)
-- An Administrator can manually edit an attendance record (punch times, status, and individual `BreakRecord` intervals) directly from `/admin/attendance`, from the Admin Employee Calendar `DayDetailModal`, or by approving an employee request on `/admin/regularizations`.
-- Every administrative change requires a non-empty `reason` string and is gated on backend `requireAdminUser()`.
+- An authorized reviewer (`attendance:edit`) can manually edit an attendance record (punch times, status, and individual `BreakRecord` intervals) directly from `/admin/attendance`, from the Admin Employee Calendar `DayDetailModal`, or by approving an employee request on `/admin/regularizations`.
+- Every change requires a non-empty `reason` string, is gated on backend `requirePermission('attendance:edit')`, and blocks non-`ADMIN` actors from self-regularizing or self-approving/rejecting.
 - When individual break intervals (`breaks`) are submitted, `hrm_break_records` are synced atomically inside `prisma.$transaction`, recalculating `totalBreakMinutes`, `netWorkMinutes`, and status (preserving `IN_PROGRESS` when `lastPunchOut` stays `null`).
 - Immutable append-only `AttendanceAuditLog` (`hrm_attendance_audit_logs`) rows are written **one row per actually changed field** inside the same transaction (using minute-precision timestamp matching and omitting derived `Total Break Minutes` when break intervals changed), recording:
-  - `adminId` + `changedByRole` (who made the change — exact actor `users.id` + role snapshot, Admin today, HR later)
-  - `employeeId`, optional `attendanceRecordId` (nullable for absent-day rejections), and `workDate`
-  - `category` (`ATTENDANCE` | `BREAK`) & `source` (`DIRECT_EDIT` | `REQUEST_APPROVAL` | `REQUEST_REJECTION`)
-  - `fieldChanged`, `oldValue`, `newValue` (original value vs. updated value or `REJECTED`)
+  - `actorId` + `changedByRole` (who made the change — exact actor `users.id` + role snapshot, Admin today, HR or permitted roles later)
+  - `employeeId`, optional `attendanceRecordId` (nullable for absent-day rejections and leave/balance logs), and `workDate`
+  - `category` (`ATTENDANCE` | `BREAK` | `LEAVE` | `LEAVE_BALANCE`) & `source` (`DIRECT_EDIT` | `REQUEST_APPROVAL` | `REQUEST_REJECTION` | `CARRY_FORWARD`)
+  - `fieldChanged`, `oldValue`, `newValue` (original value vs. updated value or `APPROVED` / `REJECTED`)
   - `previousValues` / `newValues` JSON snapshots
   - `reason` and `createdAt` timestamp
-- Exposed as a strictly **read-only Audit History** tab on `/admin/regularizations` (`GET /api/admin/audit-logs`, zero edit/delete endpoints).
+- Exposed strictly read-only on `/admin/regularizations` (`ATTENDANCE` + `BREAK`, gated by `attendance:audit-log`) and `/admin/leaves` (`LEAVE` + `LEAVE_BALANCE`, gated by `leave:audit-log`) via `GET /api/admin/audit-logs` with zero edit/delete endpoints.
 - The attendance record is flagged with `isRegularized = true` (on approvals/direct edits).
 
 #### Rule BR-REG-002: Separate Employee Attendance & Break Regularization Requests
@@ -187,15 +190,19 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
 *(Note: `BROKER` and `ACCOUNTANT` are the active attendance-tracked roles in HRM; `BROKER` is selected by default on Admin Dashboard and `/admin/attendance`.)*
 
 ### 4.2 HRM Permissions Catalog
-Permissions are stored in the shared CRM `permissions` table under categories `ATTENDANCE` and `LEAVE`:
+Permissions are stored in the shared CRM `permissions` / `role_permissions` tables under categories `Attendance` and `Leave` (checked live in `cb_hrm` with full `ADMIN` bypass):
 
-| Permission Code | Category | Description | Granted to Admin | Granted to Employee Roles (`BROKER`, `ACCOUNTANT`) |
+| Permission Code | Category | Description | Granted to Admin | Default for Employee Roles (`BROKER`, `ACCOUNTANT`) |
 |---|---|---|:---:|:---:|
-| `ATTENDANCE_MARK` | ATTENDANCE | Can punch in/out, take breaks, request regularizations, and view personal attendance. | Blocked in HRM | Yes |
-| `ATTENDANCE_VIEW_ALL` | ATTENDANCE | Can view Admin Dashboard, company-wide timelines, and employee calendars. | Yes | No |
-| `ATTENDANCE_EDIT` | ATTENDANCE | Can edit punch times, approve/reject regularization requests, and regularize records. | Yes | No |
-| `LEAVE_REQUEST` | LEAVE | Can submit personal leave applications and view leave balance. | Blocked in HRM | Yes |
-| `LEAVE_APPROVE` | LEAVE | Can approve or reject employee leave applications across the company. | Yes | No |
+| `attendance:mark` | Attendance | Can punch in/out, take breaks, request regularizations, and view personal attendance. | Blocked in HRM | Yes |
+| `attendance:view-all` | Attendance | Can view company-wide live rosters, team attendance, and employee calendars (`/admin/attendance`). | Yes | No |
+| `attendance:edit` | Attendance | Can edit punch times/breaks (`AttendanceEditModal`) and approve/reject attendance & break regularization requests (`/admin/regularizations`). | Yes | No |
+| `attendance:audit-log` | Attendance | Can view Attendance & Break Audit History (`/admin/regularizations` Audit tab, `[Audit]` drawer, `GET /api/admin/audit-logs` for `ATTENDANCE`/`BREAK`). | Yes | No |
+| `leave:request` | Leave | Can submit personal leave applications and view leave balance. | Blocked in HRM | Yes |
+| `leave:approve` | Leave | Can review, approve, or reject employee leave applications (`/admin/leaves` Leave Requests tab). | Yes | No |
+| `leave:manage-balances` | Leave | Can adjust employee leave balances (with mandatory reason) and run carry-forward rollovers (`/admin/leaves` Employee Balances tab). | Yes | No |
+| `leave:manage-types` | Leave | Can create, edit, deactivate, and delete leave types (`/admin/leaves` Leave Types tab). | Yes | No |
+| `leave:audit-log` | Leave | Can view Leave & Leave Balance Audit History (`/admin/leaves` Audit tab, `GET /api/admin/audit-logs` for `LEAVE`/`LEAVE_BALANCE`). | Yes | No |
 
 ---
 

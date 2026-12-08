@@ -1,17 +1,18 @@
 import { NextResponse } from 'next/server';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requireAnyPermission } from '@/lib/apiHelpers';
 import { ALLOWED_ATTENDANCE_ROLES } from '@/lib/constants';
 import {
   DisallowedRosterRoleError,
   getAdminDashboardSnapshot,
 } from '@/service/adminAttendance.service';
+import { HRM_ADMIN_PERMISSIONS, hasPermission } from '@/service/permission.service';
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: Request) {
   try {
-    const { response } = await requireAdminUser();
-    if (response) return response;
+    const { user, response } = await requireAnyPermission(HRM_ADMIN_PERMISSIONS);
+    if (response || !user) return response!;
 
     const { searchParams } = new URL(request.url);
     const rawDateParam = searchParams.get('date');
@@ -39,10 +40,23 @@ export async function GET(request: Request) {
       );
     }
 
-    const data = await getAdminDashboardSnapshot({
-      date: rawDateParam || undefined,
-      roleCodes: hasRoleCodesParam ? rawRoleCodes : undefined,
-    });
+    const [includeAttendanceView, includeRegularizations, includeLeaves] = await Promise.all([
+      hasPermission(user.id, 'attendance:view-all'),
+      hasPermission(user.id, 'attendance:edit'),
+      hasPermission(user.id, 'leave:approve'),
+    ]);
+
+    const data = await getAdminDashboardSnapshot(
+      {
+        date: rawDateParam || undefined,
+        roleCodes: hasRoleCodesParam ? rawRoleCodes : undefined,
+      },
+      {
+        includeAttendanceView,
+        includeRegularizations,
+        includeLeaves,
+      }
+    );
 
     return NextResponse.json({ success: true, data }, { status: 200 });
   } catch (error) {

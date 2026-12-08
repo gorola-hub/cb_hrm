@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import {
   deleteEmployeeShiftAssignment,
   updateEmployeeShiftAssignment,
@@ -17,7 +17,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('shifts:manage');
     if (response) return response;
 
     const { id } = await context.params;
@@ -43,7 +43,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('shifts:manage');
     if (response) return response;
 
     const { id } = await context.params;

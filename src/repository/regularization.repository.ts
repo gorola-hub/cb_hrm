@@ -130,7 +130,7 @@ export async function rejectRegularizationRequestRecord(
       attendanceRecordId: request.attendanceRecordId ?? null,
       workDate: request.workDate,
       employeeId: request.userId,
-      adminId,
+      actorId: adminId,
       source: 'REQUEST_REJECTION',
       reason: adminNotes,
       previousValues: {

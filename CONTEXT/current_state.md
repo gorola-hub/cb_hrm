@@ -1238,6 +1238,90 @@ Developer pushes to `main` $\rightarrow$ GitHub Actions spins up clean PostgreSQ
   - **Docs Synchronized:** Updated `cb_hrm/CONTEXT/` (`decision_log.md`, `database_schema.md`, `current_state.md`, `test_scenarios.md`, `project_data.md`, `CLIENT_OPERATIONAL_GUIDE.md`) and `cb_crm/CONTEXT/database_schema.md`.
   - **Not changed in this session (deferred):** Role/permission gating for future `HR` access to `/admin/regularizations` (`adminId` already stores the exact actor `users.id` alongside `changedByRole`).
 
+---
+
+## 17. Phase 13: Leave & Leave Balance Audit Pipeline, `actorId` Rename & Granular CRM-Synced HRM RBAC (Full TDD Plan — Decision 18)
+
+> [!IMPORTANT]
+> **Cross-Repository Scope:** `cb_crm` owns and seeds the shared `permissions` / `role_permissions` catalog (`prisma/seed.ts`, `src/scripts/seedPermissionsOnly.ts`, `src/tests/hrmPermissionsSeed.test.ts`); `cb_hrm` owns `hrm_attendance_audit_logs`, leave/regularization audit pipelines, live RBAC guards, and SSR/UI visibility.
+
+#### Root Cause & Requirements
+1. **Leave & Leave Balance Audit Trail (`hrm_attendance_audit_logs`):** Leave approvals/rejections, manual Leave Balance adjustments, and Carry-Forward rollovers are not yet recorded in the immutable audit ledger; manual balance adjustments currently allow empty `notes` and do not capture the acting user ID.
+2. **Actor Column Rename (`adminId` → `actorId`):** `hrm_attendance_audit_logs.adminId` was named when only `ADMIN` could perform regularizations; renaming to `actorId` aligns with non-`ADMIN` roles (e.g., future `HR`) carrying `changedByRole`.
+3. **Granular Backend + Frontend RBAC:** Admin pages and APIs currently hardcode `role.code === 'ADMIN'` instead of reading CRM-managed `role_permissions`. Any user lacking a permission must neither see the feature in the UI nor be able to call its backend endpoints directly (`403 AUTH_FORBIDDEN`).
+   - Reused permission: `attendance:edit` (direct edits + `/admin/regularizations` queue).
+   - New CRM permissions: `attendance:audit-log`, `leave:manage-balances`, `leave:manage-types`, `leave:audit-log` (plus existing `attendance:view-all`, `leave:approve`).
+
+#### Target Files
+- **`cb_crm`:** `prisma/seed.ts`, `src/scripts/seedPermissionsOnly.ts`, `src/tests/hrmPermissionsSeed.test.ts`
+- **`cb_hrm` Migration & Schema:** `prisma/schema.prisma`, `prisma/migrations/<timestamp>_rename_audit_admin_id_to_actor_id/migration.sql`
+- **`cb_hrm` Backend RBAC & Services:** `src/service/permission.service.ts` (new), `src/lib/apiHelpers.ts`, `src/repository/adminAttendance.repository.ts`, `src/service/adminAttendance.service.ts`, `src/repository/regularization.repository.ts`, `src/repository/breakRegularization.repository.ts`, `src/repository/leave.repository.ts`, `src/service/leave.service.ts`, `src/repository/leaveBalance.repository.ts`, `src/service/leaveBalance.service.ts`, plus all `/api/admin/**` routes and `/api/users/me/permissions/route.ts`
+- **`cb_hrm` Frontend & SSR Layouts:** `src/app/(admin)/layout.tsx`, `src/app/(portal)/layout.tsx`, `src/app/(admin)/admin/regularizations/page.tsx`, `src/app/(admin)/admin/leaves/page.tsx`, `src/app/(admin)/admin/attendance/page.tsx`, `src/components/layout/Navbar.tsx`, `src/components/admin/AdminDashboard.tsx`, `src/components/admin/AdminAuditLogTable.tsx`, `src/components/admin/LiveRosterTable.tsx`, `src/components/admin/EmployeeCalendarModal.tsx`, `src/components/attendance/AttendanceCalendar.tsx`, `src/components/attendance/DayDetailModal.tsx`, `src/components/leaves/AdminLeaveBalancesManager.tsx`
+- **Test Files:** `cb_crm/src/tests/hrmPermissionsSeed.test.ts`; `cb_hrm/src/tests/leaveAuditLog.test.ts` (new), `cb_hrm/src/tests/rbacPermissions.test.ts` (new), `cb_hrm/src/tests/rbacUi.test.tsx` (new), plus updated `actorId` assertions across existing audit/migration tests.
+
+---
+
+### Phase 13 TDD Checklist
+
+#### Step 13.1: CRM Permission Catalog Expansion (`cb_crm` — RED → GREEN)
+- [x] **RED Test (`cb_crm/src/tests/hrmPermissionsSeed.test.ts`):**
+  - Extend assertions to require all 9 HRM permissions (`attendance:mark`, `attendance:view-all`, `attendance:edit`, `attendance:audit-log`, `leave:request`, `leave:approve`, `leave:manage-balances`, `leave:manage-types`, `leave:audit-log`), verify `ADMIN` is granted all 9, and verify `BROKER` / `ACCOUNTANT` default `isGranted = false` for the 4 new admin/audit keys.
+  - Run `npm test -- src/tests/hrmPermissionsSeed.test.ts` → Confirm RED.
+- [x] **GREEN Implementation:**
+  - Add `attendance:audit-log`, `leave:manage-balances`, `leave:manage-types`, and `leave:audit-log` to `cb_crm/prisma/seed.ts` and `cb_crm/src/scripts/seedPermissionsOnly.ts`.
+  - Run `npx tsx src/scripts/seedPermissionsOnly.ts` against local DB and confirm `hrmPermissionsSeed.test.ts` GREEN.
+
+#### Step 13.2: HRM-Only `adminId` → `actorId` Migration (`cb_hrm` — RED → GREEN)
+- [x] **RED Test (`src/tests/verifyMigrations.test.ts` & `src/tests/regularizationAuditLog.test.ts`):**
+  - Assert migration SQL executing `ALTER TABLE "hrm_attendance_audit_logs" RENAME COLUMN "adminId" TO "actorId"` passes `validateHrmMigrationSql()` and audit queries return `row.actorId` + `row.actor`.
+  - Run targeted vitest → Confirm RED.
+- [x] **GREEN Implementation:**
+  - Author `hrm_*`-only migration renaming `adminId` → `actorId` (`ALTER TABLE "hrm_attendance_audit_logs" RENAME COLUMN "adminId" TO "actorId"`), update `prisma/schema.prisma` (`actorId`, `actor User @relation("ActorAuditLogs", ...)`), run `npm run db:migrate && npm run db:generate`.
+  - Update `adminAttendance.repository.ts`, `regularization.repository.ts`, `breakRegularization.repository.ts`, `AdminAuditLogTable.tsx`, `LiveRosterTable.tsx`, and existing audit tests to use `actorId` / `actor`.
+
+#### Step 13.3: Leave Request & Leave Balance Audit Log Pipeline (`cb_hrm` — RED → GREEN)
+- [x] **RED Test (`src/tests/leaveAuditLog.test.ts`):**
+  - Cover `TS-LV-AUD-001` (`approveLeaveRequest` writes `LEAVE` / `REQUEST_APPROVAL`; `rejectLeaveRequest` writes `LEAVE` / `REQUEST_REJECTION` with mandatory reason; blank/duplicate rejections write 0 audit rows).
+  - Cover `TS-LV-AUD-002` (`adjustEmployeeLeaveBalance` rejects empty/whitespace `notes` with `400 LV_EMPTY_REASON`, logs `LEAVE_BALANCE` / `DIRECT_EDIT` on real numeric changes, skips spurious diff rows on unchanged no-op saves).
+  - Cover `TS-LV-AUD-003` (`runCarryForwardRollover` logs `LEAVE_BALANCE` / `CARRY_FORWARD` only for rows where `carriedForwardDays` changed; second idempotent run writes 0 duplicate rows).
+  - Run `npx vitest run src/tests/leaveAuditLog.test.ts` → Confirm RED.
+- [x] **GREEN Implementation:**
+  - Update `leave.repository.ts` & `leave.service.ts` (`approveLeaveInTransaction` & `rejectLeaveRequest`) to write `LEAVE` audit logs inside `prisma.$transaction`.
+  - Update `leaveBalance.service.ts`, `leaveBalance.repository.ts`, `/api/admin/leave-balances/adjust/route.ts`, and `/api/admin/leave-balances/carry-forward/route.ts` to accept `actorId`, enforce mandatory `notes` on manual adjustments (`LV_EMPTY_REASON`), and write `LEAVE_BALANCE` audit rows only on actual value changes.
+  - Update `AdminLeaveBalancesManager.tsx` to make adjustment reason/notes mandatory in UI.
+  - Confirm `src/tests/leaveAuditLog.test.ts` GREEN.
+
+#### Step 13.4: Live DB RBAC Service, Backend `requirePermission` Guards & Self-Action Safeguard (`cb_hrm` — RED → GREEN)
+- [x] **RED Test (`src/tests/rbacPermissions.test.ts`):**
+  - Cover `TS-RBAC-HRM-001`..`TS-RBAC-HRM-004` & `TS-RBAC-HRM-006`:
+    - `attendance:edit` unlocks both `/api/admin/attendance/regularize` and `/api/admin/(break-)regularizations/**`; missing it returns `403`.
+    - `leave:approve`, `leave:manage-balances`, `leave:manage-types` each strictly guard only their respective routes (`GET /api/leave-types` unaffected for employees).
+    - `GET /api/admin/audit-logs` & `/api/admin/attendance/[id]/audit-logs` enforce `attendance:audit-log` vs `leave:audit-log` category scoping (`ALL` filters strictly to permitted categories; `403` when requesting unauthorized category or holding neither).
+    - `GET /api/admin/dashboard` omits unpermitted roster/pending slices; non-`ADMIN` self-actions (`userId === actor.id` on approvals/rejections/adjustments) return `403 SELF_ACTION_FORBIDDEN`.
+    - Immediate revocation on `role_permissions` update without re-login; IP restriction (`403 IP_RESTRICTED`) takes precedence over granted permissions.
+  - Run `npx vitest run src/tests/rbacPermissions.test.ts` → Confirm RED.
+- [x] **GREEN Implementation:**
+  - Create `src/service/permission.service.ts` (`getUserPermissions`, `hasPermission`, `hasAnyPermission` reading `role_permissions` live with `ADMIN` bypass).
+  - Add `requirePermission()` and `requireAnyPermission()` in `src/lib/apiHelpers.ts` (preserving `requireAuthenticatedUser()` IP checks).
+  - Add `GET /api/users/me/permissions` and wire permission guards + self-action blocks across all `/api/admin/**` routes.
+  - Confirm `src/tests/rbacPermissions.test.ts` GREEN.
+
+#### Step 13.5: Frontend SSR/Client Permission Hiding & `/admin/leaves` Audit History Tab (`cb_hrm` — RED → GREEN)
+- [x] **RED Test (`src/tests/rbacUi.test.tsx`):**
+  - Cover `TS-LV-AUD-004` & `TS-RBAC-HRM-005`:
+    - `Navbar` hides unpermitted links & pending badges; `(admin)/layout.tsx`, `/admin/regularizations`, and `/admin/leaves` hide unpermitted tabs and redirect when 0 page permissions are held.
+    - `/admin/leaves` renders 4 permission-gated tabs (`Leave Requests`, `Leave Types`, `Employee Balances`, `Audit History`) and `Audit History` renders `LEAVE` + `LEAVE_BALANCE` filter pills and logs.
+    - `LiveRosterTable` & `DayDetailModal` hide `[Regularize]` / `[Audit]` / `Regularize Attendance & Breaks` when lacking `attendance:edit` or `attendance:audit-log`.
+  - Run `npx vitest run src/tests/rbacUi.test.tsx` → Confirm RED.
+- [x] **GREEN Implementation:**
+  - Pass SSR `grantedPermissions` through `(admin)/layout.tsx`, `(portal)/layout.tsx`, `Navbar.tsx`, `/admin/regularizations/page.tsx`, `/admin/leaves/page.tsx`, `/admin/attendance/page.tsx`, `AdminDashboard.tsx`, `LiveRosterTable.tsx`, `EmployeeCalendarModal.tsx`, `AttendanceCalendar.tsx`, `DayDetailModal.tsx`, and `AdminAuditLogTable.tsx` (supporting scoped categories `ATTENDANCE_ALL` vs `LEAVE_ALL`).
+  - Confirm `src/tests/rbacUi.test.tsx` GREEN.
+
+#### Step 13.6: Full Cross-Repo Verification & Docs Sign-Off
+- [x] Run `npm run ci:quality` in `cb_hrm` (`db:verify-migrations && typecheck && lint && test:run && build`) and `npm run db:verify-migrations && npm run typecheck && npm test -- src/tests/hrmPermissionsSeed.test.ts src/tests/verifyMigrations.test.ts` in `cb_crm`.
+- [x] Mark Phase 13 complete in `cb_hrm/CONTEXT/current_state.md` and `cb_crm/CONTEXT/current_state.md`.
+
+
 
 
 

@@ -6,9 +6,11 @@ import { isAccessAllowedFromIp } from '@/service/ipRestriction.service';
 import { Navbar } from '@/components/layout/Navbar';
 import { SessionSyncProvider } from '@/components/providers/SessionSyncProvider';
 import { LenisProvider } from '@/components/providers/LenisProvider';
+import { PermissionsProvider } from '@/components/providers/PermissionProvider';
 import { getPendingLeaveCount } from '@/service/leave.service';
 import { getPendingRegularizationCount } from '@/service/regularization.service';
 import { getOwnerCrmRedirectUrl } from '@/service/sso.service';
+import { getUserPermissions } from '@/service/permission.service';
 
 export default async function PortalLayout({
   children,
@@ -32,24 +34,28 @@ export default async function PortalLayout({
     redirect(`/ip-blocked?ip=${encodeURIComponent(clientIp)}`);
   }
 
-  const isAdmin = session.user.role?.code === 'ADMIN';
-  const [pendingLeaveCount, pendingRegularizationCount] = isAdmin
-    ? await Promise.all([getPendingLeaveCount(), getPendingRegularizationCount()])
-    : [0, 0];
+  const permissions = await getUserPermissions(session.user.id);
+  const [pendingLeaveCount, pendingRegularizationCount] = await Promise.all([
+    permissions.includes('leave:approve') ? getPendingLeaveCount() : Promise.resolve(0),
+    permissions.includes('attendance:edit') ? getPendingRegularizationCount() : Promise.resolve(0),
+  ]);
 
   return (
     <LenisProvider>
       <SessionSyncProvider>
-        <div className="min-h-screen flex flex-col bg-background text-foreground transition-colors duration-200">
-          <Navbar
-            user={session.user}
-            initialPendingLeaveCount={pendingLeaveCount}
-            initialPendingRegularizationCount={pendingRegularizationCount}
-          />
-          <main className="flex-1 w-full px-[5%] md:px-[15%] py-6 md:py-8 space-y-8">
-            {children}
-          </main>
-        </div>
+        <PermissionsProvider permissions={permissions}>
+          <div className="min-h-screen flex flex-col bg-background text-foreground transition-colors duration-200">
+            <Navbar
+              user={session.user}
+              permissions={permissions}
+              initialPendingLeaveCount={pendingLeaveCount}
+              initialPendingRegularizationCount={pendingRegularizationCount}
+            />
+            <main className="flex-1 w-full px-[5%] md:px-[15%] py-6 md:py-8 space-y-8">
+              {children}
+            </main>
+          </div>
+        </PermissionsProvider>
       </SessionSyncProvider>
     </LenisProvider>
   );

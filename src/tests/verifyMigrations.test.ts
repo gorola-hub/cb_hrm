@@ -81,6 +81,15 @@ describe('HRM Shared-Database Migration Isolation Guard (Phase 7.5)', () => {
     expect(result.violations).toEqual([]);
   });
 
+  it('allows renaming adminId to actorId on hrm_attendance_audit_logs', () => {
+    const renameSql = `
+      ALTER TABLE "hrm_attendance_audit_logs" RENAME COLUMN "adminId" TO "actorId";
+    `;
+    const result = validateHrmMigrationSql(renameSql, 'rename_actor_id.sql');
+    expect(result.valid).toBe(true);
+    expect(result.violations).toEqual([]);
+  });
+
   it('rejects DDL mutating CRM-owned tables or unknown non-hrm_* tables', () => {
     const forbiddenCases = [
       'ALTER TABLE "users" ADD COLUMN "leaveDays" INTEGER;',

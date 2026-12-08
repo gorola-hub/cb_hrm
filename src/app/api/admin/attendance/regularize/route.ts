@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { regularizeAttendance } from '@/service/adminAttendance.service';
 
 const regularizeSchema = z.object({
@@ -25,7 +25,7 @@ const regularizeSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const { user, response } = await requireAdminUser();
+    const { user, response } = await requirePermission('attendance:edit');
     if (response || !user) return response!;
 
     const body = await request.json().catch(() => null);

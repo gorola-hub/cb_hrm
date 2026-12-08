@@ -229,7 +229,7 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
     expect(auditResult.success).toBe(true);
     if (auditResult.success) {
       expect(auditResult.logs.length).toBeGreaterThanOrEqual(1);
-      expect(auditResult.logs[0].adminId).toBe(adminId);
+      expect(auditResult.logs[0].actorId).toBe(adminId);
       expect(auditResult.logs[0].reason).toBe('Home power cut verified with team lead');
       expect((auditResult.logs[0].previousValues as Record<string, unknown>).status).toBe('A');
       expect((auditResult.logs[0].newValues as Record<string, unknown>).status).toBe('P');

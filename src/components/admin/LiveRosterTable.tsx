@@ -20,6 +20,7 @@ import {
 import { AttendanceEditModal, RosterEntryItem } from './AttendanceEditModal';
 import { EmployeeCalendarModal } from './EmployeeCalendarModal';
 import { ShiftTimelineBar } from '@/components/attendance/ShiftTimelineBar';
+import { usePermissions } from '@/components/providers/PermissionProvider';
 
 interface FiltersMeta {
   shifts: Array<{ id: string; code: string; displayName: string; startTime: string }>;
@@ -39,7 +40,7 @@ interface AuditLogEntry {
   createdAt: string;
   previousValues: Record<string, unknown>;
   newValues: Record<string, unknown>;
-  admin: { id: string; name: string; email: string; alias?: string | null };
+  actor: { id: string; name: string; email: string; alias?: string | null };
 }
 
 function getLiveBadge(entry: RosterEntryItem) {
@@ -144,6 +145,9 @@ export function LiveRosterTable() {
     designations: [],
   });
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const { hasPermission } = usePermissions();
+  const canRegularize = hasPermission('attendance:edit');
+  const canViewAudit = hasPermission('attendance:audit-log');
 
   const [editingEntry, setEditingEntry] = useState<RosterEntryItem | null>(null);
   const [calendarEmployee, setCalendarEmployee] = useState<{
@@ -466,7 +470,9 @@ export function LiveRosterTable() {
                   <th className="py-3 px-2 w-1 whitespace-nowrap">Work Time</th>
                   <th className="py-3 px-2 w-1 whitespace-nowrap text-center">Breaks</th>
                   <th className="py-3 px-2 w-1 whitespace-nowrap">Break Time</th>
-                  <th className="py-3 pl-2 w-1 whitespace-nowrap text-center">Regularize</th>
+                  {(canRegularize || canViewAudit) && (
+                    <th className="py-3 pl-2 w-1 whitespace-nowrap text-center">Regularize</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70 text-xs">
@@ -563,31 +569,35 @@ export function LiveRosterTable() {
                       </td>
 
                       {/* Regularize (Icon-only for compact column) */}
-                      <td className="py-3 pl-2 align-middle text-center whitespace-nowrap">
-                        <div className="inline-flex items-center justify-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setEditingEntry(entry)}
-                            aria-label={`Regularize attendance for ${displayAlias}`}
-                            title="Regularize attendance"
-                            className="inline-flex items-center justify-center p-1.5 rounded-lg bg-secondary hover:bg-amber-500/15 border border-border hover:border-amber-500/40 text-amber-600 dark:text-[#ffd700] transition cursor-pointer"
-                          >
-                            <FileEdit className="w-4 h-4" />
-                          </button>
+                      {(canRegularize || canViewAudit) && (
+                        <td className="py-3 pl-2 align-middle text-center whitespace-nowrap">
+                          <div className="inline-flex items-center justify-center gap-1">
+                            {canRegularize && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingEntry(entry)}
+                                aria-label={`Regularize attendance for ${displayAlias}`}
+                                title="Regularize attendance"
+                                className="inline-flex items-center justify-center p-1.5 rounded-lg bg-secondary hover:bg-amber-500/15 border border-border hover:border-amber-500/40 text-amber-600 dark:text-[#ffd700] transition cursor-pointer"
+                              >
+                                <FileEdit className="w-4 h-4" />
+                              </button>
+                            )}
 
-                          {entry.auditLogCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenAuditLogs(entry)}
-                              aria-label={`View audit logs for ${displayAlias} (${entry.auditLogCount})`}
-                              title={`Audit Logs (${entry.auditLogCount})`}
-                              className="inline-flex items-center justify-center p-1.5 rounded-lg bg-secondary hover:bg-secondary/80 border border-border text-muted-foreground hover:text-foreground transition cursor-pointer"
-                            >
-                              <History className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
+                            {canViewAudit && entry.auditLogCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenAuditLogs(entry)}
+                                aria-label={`View audit logs for ${displayAlias} (${entry.auditLogCount})`}
+                                title={`Audit Logs (${entry.auditLogCount})`}
+                                className="inline-flex items-center justify-center p-1.5 rounded-lg bg-secondary hover:bg-secondary/80 border border-border text-muted-foreground hover:text-foreground transition cursor-pointer"
+                              >
+                                <History className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -604,7 +614,7 @@ export function LiveRosterTable() {
       />
 
       {/* Regularization Modal */}
-      {editingEntry && (
+      {canRegularize && editingEntry && (
         <AttendanceEditModal
           entry={editingEntry}
           workDate={effectiveWorkDate}
@@ -653,7 +663,7 @@ export function LiveRosterTable() {
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-foreground">
-                          {log.admin.alias || log.admin.name}
+                          {log.actor.alias || log.actor.name}
                         </span>
                         {log.changedByRole && (
                           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-card border border-border text-muted-foreground">

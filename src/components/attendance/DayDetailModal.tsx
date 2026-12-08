@@ -13,6 +13,7 @@ import {
 import { MonthDayAttendance } from '@/service/attendance.service';
 import { AttendanceEditModal, RosterEntryItem } from '@/components/admin/AttendanceEditModal';
 import { ShiftTimelineBar } from './ShiftTimelineBar';
+import { usePermissions } from '@/components/providers/PermissionProvider';
 
 export interface RegularizationRequestSummary {
   id: string;
@@ -89,6 +90,7 @@ export function DayDetailModal({
 
   const [showAdminEditModal, setShowAdminEditModal] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const { hasPermission } = usePermissions();
 
   const isLiveDay = day?.status === 'IN_PROGRESS' && !day?.lastPunchOut;
 
@@ -164,6 +166,7 @@ export function DayDetailModal({
   }
 
   const statusBadge = getStatusLabel(day.status);
+  const canAdminRegularize = hasPermission('attendance:edit');
   const isAdminMode = Boolean(adminTargetEmployee);
   const canRequestRegularization =
     !readOnly &&
@@ -329,7 +332,7 @@ export function DayDetailModal({
   const hasActionPanel =
     canRequestRegularization ||
     canRequestBreakRegularization ||
-    (isAdminMode && Boolean(adminRosterEntry));
+    (isAdminMode && canAdminRegularize && Boolean(adminRosterEntry));
 
   return (
     <div
@@ -849,7 +852,7 @@ export function DayDetailModal({
         )}
 
         {/* Admin Calendar Direct Regularization Action */}
-        {isAdminMode && adminRosterEntry && (
+        {isAdminMode && canAdminRegularize && adminRosterEntry && (
           <div className="space-y-2">
             <button
               type="button"
@@ -866,7 +869,7 @@ export function DayDetailModal({
         </div>
       </div>
 
-      {showAdminEditModal && adminRosterEntry && (
+      {showAdminEditModal && canAdminRegularize && adminRosterEntry && (
         <AttendanceEditModal
           entry={adminRosterEntry}
           workDate={day.date}

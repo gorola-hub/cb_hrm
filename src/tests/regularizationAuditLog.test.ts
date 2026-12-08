@@ -110,7 +110,8 @@ describe('Phase 12 Step 12.3: Read-Only Field-Level Audit Ledger & Backend Secur
     expect(fields).toContain('Break Added');
 
     const punchOutRow = ledger.find((l) => l.fieldChanged === 'Last Punch-Out');
-    expect(punchOutRow?.adminId).toBe(adminId);
+    expect(punchOutRow?.actorId).toBe(adminId);
+    expect(punchOutRow?.actor?.id).toBe(adminId);
     expect(punchOutRow?.changedByRole).toBe('ADMIN');
     expect(punchOutRow?.employeeId).toBe(brokerId);
     expect(punchOutRow?.category).toBe('ATTENDANCE');

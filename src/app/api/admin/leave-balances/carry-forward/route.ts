@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { runCarryForwardRollover } from '@/service/leaveBalance.service';
 
 const rolloverSchema = z.object({
@@ -11,8 +11,8 @@ const rolloverSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const { response } = await requireAdminUser();
-    if (response) return response;
+    const { user, response } = await requirePermission('leave:manage-balances');
+    if (response || !user) return response!;
 
     const body = await request.json().catch(() => null);
     const parsed = rolloverSchema.safeParse(body);
@@ -20,10 +20,23 @@ export async function POST(request: Request) {
       return errorResponse('VALIDATION_ERROR', 'Invalid carry-forward rollover payload.', 400);
     }
 
+    if (
+      parsed.data.userId &&
+      parsed.data.userId === user.id &&
+      user.role?.code?.toUpperCase() !== 'ADMIN'
+    ) {
+      return errorResponse(
+        'SELF_ACTION_FORBIDDEN',
+        'You cannot run targeted carry-forward rollover on your own leave balance.',
+        403
+      );
+    }
+
     const result = await runCarryForwardRollover(
       parsed.data.fromYear,
       parsed.data.toYear,
-      parsed.data.userId
+      parsed.data.userId,
+      user.id
     );
     if (!result.success) {
       return errorResponse(result.error.code, result.error.message, result.error.status ?? 400);

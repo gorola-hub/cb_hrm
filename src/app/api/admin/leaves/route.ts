@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { LeaveStatus } from '@prisma/client';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { listAdminLeaves } from '@/service/leave.service';
 
 const VALID_STATUSES: LeaveStatus[] = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'];
 
 export async function GET(request: Request) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('leave:approve');
     if (response) return response;
 
     const { searchParams } = new URL(request.url);

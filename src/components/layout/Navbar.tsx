@@ -8,6 +8,7 @@ import { useTheme } from '@/components/providers/ThemeProvider';
 import { Bell, ExternalLink, FileCheck2, Loader2 } from 'lucide-react';
 import { UserAvatarDropdown } from './UserAvatarDropdown';
 import { EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
+import { usePermissions } from '@/components/providers/PermissionProvider';
 
 interface NavbarUser {
   id: string;
@@ -25,6 +26,7 @@ interface NavbarUser {
 
 interface NavbarProps {
   user: NavbarUser;
+  permissions?: string[];
   initialPendingLeaveCount?: number;
   initialPendingRegularizationCount?: number;
 }
@@ -63,6 +65,7 @@ export function BrandLogo() {
 
 export function Navbar({
   user,
+  permissions,
   initialPendingLeaveCount,
   initialPendingRegularizationCount,
 }: NavbarProps) {
@@ -72,15 +75,30 @@ export function Navbar({
   const [pendingRegularizationCount, setPendingRegularizationCount] = useState(
     initialPendingRegularizationCount ?? 0
   );
-  const isAdmin = user.role?.code === 'ADMIN';
+  const { permissions: contextPermissions } = usePermissions(user.role?.code);
+  const grantedPermissions = permissions ?? contextPermissions;
+
+  const canViewAttendance = grantedPermissions.includes('attendance:view-all');
+  const canManageShifts = grantedPermissions.includes('shifts:manage');
+  const canApproveLeaves = grantedPermissions.includes('leave:approve');
+  const canEditRegularizations = grantedPermissions.includes('attendance:edit');
+  const canViewRegularizationsPage =
+    canEditRegularizations || grantedPermissions.includes('attendance:audit-log');
+  const canViewLeavesAdminPage =
+    canApproveLeaves ||
+    grantedPermissions.includes('leave:manage-types') ||
+    grantedPermissions.includes('leave:manage-balances') ||
+    grantedPermissions.includes('leave:audit-log');
+
   const canApplyLeave = !EXCLUDED_LEAVE_APPLICANT_ROLES.includes(
     (user.role?.code?.toUpperCase() ?? '') as (typeof EXCLUDED_LEAVE_APPLICANT_ROLES)[number]
   );
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canApproveLeaves && !canEditRegularizations) return;
 
     const refreshPendingCount = async () => {
+      if (!canApproveLeaves) return;
       try {
         const res = await fetch('/api/admin/leaves?status=PENDING', { cache: 'no-store' });
         const json = await res.json();
@@ -93,6 +111,7 @@ export function Navbar({
     };
 
     const refreshPendingRegularizations = async () => {
+      if (!canEditRegularizations) return;
       try {
         const [attRes, brkRes] = await Promise.all([
           fetch('/api/admin/regularizations?status=PENDING', { cache: 'no-store' }),
@@ -112,10 +131,10 @@ export function Navbar({
       }
     };
 
-    if (initialPendingLeaveCount === undefined) {
+    if (canApproveLeaves && initialPendingLeaveCount === undefined) {
       refreshPendingCount();
     }
-    if (initialPendingRegularizationCount === undefined) {
+    if (canEditRegularizations && initialPendingRegularizationCount === undefined) {
       refreshPendingRegularizations();
     }
 
@@ -139,7 +158,12 @@ export function Navbar({
       document.removeEventListener('visibilitychange', silentRefresh);
       clearInterval(interval);
     };
-  }, [isAdmin, initialPendingLeaveCount, initialPendingRegularizationCount]);
+  }, [
+    canApproveLeaves,
+    canEditRegularizations,
+    initialPendingLeaveCount,
+    initialPendingRegularizationCount,
+  ]);
 
   const handleOpenCrm = async () => {
     if (isOpeningCrm) return;
@@ -195,67 +219,71 @@ export function Navbar({
               Leaves
             </Link>
           )}
-          {isAdmin && (
-            <>
-              <Link
-                href="/admin/attendance"
-                className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-                  pathname === '/admin/attendance'
-                    ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                    : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-                }`}
-              >
-                Attendance
-              </Link>
-              <Link
-                href="/admin/shifts"
-                className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-                  pathname === '/admin/shifts'
-                    ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                    : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-                }`}
-              >
-                Shifts
-              </Link>
-              <Link
-                href="/admin/leaves"
-                className={`relative flex items-center gap-1.5 px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-                  pathname === '/admin/leaves'
-                    ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                    : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-                }`}
-              >
-                <Bell className="w-3.5 h-3.5" />
-                <span>Leave Approvals</span>
-                {pendingLeaveCount > 0 && (
-                  <span
-                    aria-label={`${pendingLeaveCount} pending leave requests`}
-                    className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ffd700] text-zinc-950"
-                  >
-                    {pendingLeaveCount}
-                  </span>
-                )}
-              </Link>
-              <Link
-                href="/admin/regularizations"
-                className={`relative flex items-center gap-1.5 px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
-                  pathname === '/admin/regularizations'
-                    ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                    : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
-                }`}
-              >
-                <FileCheck2 className="w-3.5 h-3.5" />
-                <span>Regularizations</span>
-                {pendingRegularizationCount > 0 && (
-                  <span
-                    aria-label={`${pendingRegularizationCount} pending regularization requests`}
-                    className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ffd700] text-zinc-950"
-                  >
-                    {pendingRegularizationCount}
-                  </span>
-                )}
-              </Link>
-            </>
+          {canViewAttendance && (
+            <Link
+              href="/admin/attendance"
+              className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
+                pathname === '/admin/attendance'
+                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
+              }`}
+            >
+              Attendance
+            </Link>
+          )}
+          {canManageShifts && (
+            <Link
+              href="/admin/shifts"
+              className={`px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
+                pathname === '/admin/shifts'
+                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
+              }`}
+            >
+              Shifts
+            </Link>
+          )}
+          {canViewLeavesAdminPage && (
+            <Link
+              href="/admin/leaves"
+              className={`relative flex items-center gap-1.5 px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
+                pathname === '/admin/leaves'
+                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
+              }`}
+            >
+              <Bell className="w-3.5 h-3.5" />
+              <span>Leave Approvals</span>
+              {canApproveLeaves && pendingLeaveCount > 0 && (
+                <span
+                  aria-label={`${pendingLeaveCount} pending leave requests`}
+                  className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ffd700] text-zinc-950"
+                >
+                  {pendingLeaveCount}
+                </span>
+              )}
+            </Link>
+          )}
+          {canViewRegularizationsPage && (
+            <Link
+              href="/admin/regularizations"
+              className={`relative flex items-center gap-1.5 px-4 py-2 text-xs lg:text-sm tracking-wide rounded-full font-serif font-extrabold transition-all select-none shadow-md ${
+                pathname === '/admin/regularizations'
+                  ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                  : 'text-foreground hover:text-amber-700 dark:hover:text-[#ffd700]'
+              }`}
+            >
+              <FileCheck2 className="w-3.5 h-3.5" />
+              <span>Regularizations</span>
+              {canEditRegularizations && pendingRegularizationCount > 0 && (
+                <span
+                  aria-label={`${pendingRegularizationCount} pending regularization requests`}
+                  className="ml-0.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-mono font-bold bg-[#ffd700] text-zinc-950"
+                >
+                  {pendingRegularizationCount}
+                </span>
+              )}
+            </Link>
           )}
         </nav>
 

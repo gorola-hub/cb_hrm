@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { adjustEmployeeLeaveBalance } from '@/service/leaveBalance.service';
 
 const adjustSchema = z.object({
@@ -14,8 +14,8 @@ const adjustSchema = z.object({
 
 export async function PUT(request: Request) {
   try {
-    const { response } = await requireAdminUser();
-    if (response) return response;
+    const { user, response } = await requirePermission('leave:manage-balances');
+    if (response || !user) return response!;
 
     const body = await request.json().catch(() => null);
     const parsed = adjustSchema.safeParse(body);
@@ -23,7 +23,10 @@ export async function PUT(request: Request) {
       return errorResponse('VALIDATION_ERROR', 'Invalid leave balance adjustment payload.', 400);
     }
 
-    const result = await adjustEmployeeLeaveBalance(parsed.data);
+    const result = await adjustEmployeeLeaveBalance({
+      ...parsed.data,
+      actorId: user.id,
+    });
     if (!result.success) {
       return errorResponse(result.error.code, result.error.message, result.error.status ?? 400);
     }

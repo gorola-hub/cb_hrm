@@ -392,6 +392,45 @@ Previously, only Administrators could initiate attendance corrections via the `[
 - Keeps the Audit History ledger clean, noise-free, and strictly focused on what actually changed.
 - Ensures full accountability for both approvals and rejections (even on unpunched absent days) while preserving `adminId` as the exact actor `user.id` alongside `changedByRole`.
 
+---
+
+### Decision 18: Leave & Leave Balance Audit Pipeline, `actorId` Rename & Granular CRM-Synced HRM RBAC
+
+**Date:** 2026-12-08  
+**Status:** Accepted  
+
+#### Context
+1. **Leave & Leave Balance Audit Coverage:** While attendance and break regularizations (direct edits, approvals, and rejections) are logged in `hrm_attendance_audit_logs`, Leave Request approvals/rejections, manual Leave Balance adjustments, and year-end Carry-Forward rollovers were not yet written to the immutable audit ledger. Additionally, manual Leave Balance adjustments allowed empty notes and did not capture the acting user's ID in the service layer.
+2. **Actor Column Naming (`adminId` → `actorId`):** As non-`ADMIN` roles (such as a future `HR` role) gain granular HRM permissions via CRM's `role_permissions` matrix, naming the actor column `adminId` on `hrm_attendance_audit_logs` is misleading.
+3. **Granular Backend & Frontend RBAC:** Admin routes and UI (`requireAdminUser()`, `(admin)/layout.tsx`, `Navbar.tsx`, `/admin/regularizations`, `/admin/leaves`, `LiveRosterTable`, `DayDetailModal`) hardcoded `role.code === 'ADMIN'` checks instead of enforcing the shared `permissions` / `role_permissions` tables managed in CRM.
+
+#### Decision
+1. **Non-Destructive Column Rename (`adminId` → `actorId`):**
+   - Run an HRM-only migration (`ALTER TABLE "hrm_attendance_audit_logs" RENAME COLUMN "adminId" TO "actorId"`) preserving all existing audit rows and foreign key integrity (`actorId -> users.id`, relation `"ActorAuditLogs"`), paired with `changedByRole`.
+2. **Complete Leave & Leave Balance Audit Pipeline (`hrm_attendance_audit_logs`):**
+   - Reuse `hrm_attendance_audit_logs` (zero new tables) with `category` values `"LEAVE"` and `"LEAVE_BALANCE"`, and `source` values `"REQUEST_APPROVAL"`, `"REQUEST_REJECTION"`, `"DIRECT_EDIT"`, and `"CARRY_FORWARD"`.
+   - Log every Leave Request approval and rejection inside `prisma.$transaction`.
+   - Make `notes` / reason **mandatory** (`400 LV_EMPTY_REASON`) for manual Leave Balance adjustments (`PUT /api/admin/leave-balances/adjust` & `AdminLeaveBalancesManager`), pass `actorId` into both `adjustEmployeeLeaveBalance` and `runCarryForwardRollover`, and log only rows where balance values (`adjustedDays`, `entitledDays`, or `carriedForwardDays`) actually changed.
+   - Add an **`Audit History`** tab to `/admin/leaves` displaying `LEAVE` + `LEAVE_BALANCE` logs via the shared `AdminAuditLogTable`.
+3. **Granular HRM Permissions Registered in CRM & Enforced Across Both Tiers:**
+   - Reuse existing `attendance:edit` (*"Can edit punch times, adjust statuses, and regularize records"*) for both direct edits (`AttendanceEditModal`) and `/admin/regularizations` request approvals/rejections (no duplicate `attendance:regularize` key).
+   - Register 4 new permissions in `cb_crm` (`seed.ts` & `seedPermissionsOnly.ts`, granted by default only to `ADMIN`):
+     - `attendance:audit-log` (Attendance & Break Audit History tab, `GET /api/admin/audit-logs` for `ATTENDANCE`/`BREAK`, row `[Audit]` drawer)
+     - `leave:manage-balances` (`/admin/leaves` Employee Balances tab, adjust & carry-forward endpoints)
+     - `leave:manage-types` (`/admin/leaves` Leave Types tab, leave-type CRUD endpoints)
+     - `leave:audit-log` (`/admin/leaves` Audit History tab, `GET /api/admin/audit-logs` for `LEAVE`/`LEAVE_BALANCE`)
+   - **Live DB RBAC + IP Enforcement (`requirePermission`):** Query `role_permissions` live in `cb_hrm` (with `ADMIN` full bypass) after verifying active status and `allowed_ips` IP rules, so permission toggles in CRM take effect immediately.
+   - **Strict Scoping & Self-Action Guard:**
+     - `GET /api/admin/audit-logs` enforces category-level permission checks (`403` on unauthorized categories; `ALL` filters strictly to permitted categories).
+     - `GET /api/admin/dashboard` omits roster/pending sections the caller lacks permission for.
+     - Non-`ADMIN` actors are blocked (`403`) from approving/rejecting their own leave/regularization requests or adjusting their own leave balances.
+     - Server layouts, `Navbar`, `/admin/regularizations`, `/admin/leaves`, `LiveRosterTable`, and `DayDetailModal` hide all unpermitted links, tabs, and action buttons in the frontend.
+
+#### Rationale
+- Keeping all HRM audit trails in `hrm_attendance_audit_logs` with `actorId` + `changedByRole` delivers one consistent, immutable compliance ledger across Attendance, Breaks, and Leaves.
+- Reusing `attendance:edit` and splitting Leave Types, Leave Balances, and Audit Logs into distinct CRM-managed keys gives exact control when onboarding `HR` or supervisory roles without permission sprawl.
+
+
 
 
 

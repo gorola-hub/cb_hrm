@@ -81,7 +81,7 @@ Both applications connect via their respective DATABASE_URL environment variable
 | hrm_break_records | HRM | attendanceRecordId -> hrm_attendance_records.id | Individual break intervals (breakStart, breakEnd, durationMinutes). |
 | hrm_leave_requests | HRM | userId -> users.id, reviewedBy -> users.id | Employee leave applications, date ranges, and approval status. |
 | hrm_holidays | HRM | None | Company official public holidays. |
-| hrm_attendance_audit_logs | HRM | attendanceRecordId -> hrm_attendance_records.id, adminId -> users.id | Audit log for any admin edits/regularizations. |
+| hrm_attendance_audit_logs | HRM | attendanceRecordId -> hrm_attendance_records.id (nullable), actorId -> users.id | Immutable field-level audit log for attendance, break, leave, and leave-balance changes/rejections. |
 | hrm_regularization_requests | HRM | userId -> users.id, attendanceRecordId -> hrm_attendance_records.id, reviewedBy -> users.id | Employee-submitted attendance regularization requests and admin approval queue. |
 | hrm_break_regularization_requests | HRM | userId -> users.id, attendanceRecordId -> hrm_attendance_records.id, breakRecordId -> hrm_break_records.id, reviewedBy -> users.id | Employee-submitted break regularization requests (`ADD` / `EDIT` / `DELETE`, including `IN_PROGRESS` shifts). |
 
@@ -122,7 +122,7 @@ model User {
   attendanceRecords    AttendanceRecord[]
   leaveRequests        LeaveRequest[]         @relation("EmployeeLeaves")
   reviewedLeaves       LeaveRequest[]         @relation("ReviewedLeaves")
-  attendanceAuditLogs  AttendanceAuditLog[]   @relation("AdminAuditLogs")
+  attendanceAuditLogs  AttendanceAuditLog[]   @relation("ActorAuditLogs")
 
   @@map("users")
 }
@@ -320,18 +320,30 @@ model Holiday {
 }
 
 model AttendanceAuditLog {
-  id                 String           @id @default(cuid())
-  attendanceRecordId String
-  adminId            String
+  id                 String            @id @default(cuid())
+  attendanceRecordId String?
+  employeeId         String?
+  actorId            String
+  changedByRole      String?
+  category           String            @default("ATTENDANCE")
+  source             String            @default("DIRECT_EDIT")
+  workDate           String?
+  fieldChanged       String?
+  oldValue           String?           @db.Text
+  newValue           String?           @db.Text
   previousValues     Json
   newValues          Json
   reason             String
-  createdAt          DateTime         @default(now())
+  createdAt          DateTime          @default(now())
 
-  attendanceRecord   AttendanceRecord @relation(fields: [attendanceRecordId], references: [id], onDelete: Cascade)
-  admin              User             @relation("AdminAuditLogs", fields: [adminId], references: [id])
+  attendanceRecord   AttendanceRecord? @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+  employee           User?             @relation("EmployeeAuditTargets", fields: [employeeId], references: [id])
+  actor              User              @relation("ActorAuditLogs", fields: [actorId], references: [id])
 
   @@index([attendanceRecordId])
+  @@index([employeeId, createdAt])
+  @@index([category, createdAt])
+  @@index([workDate, createdAt])
   @@map("hrm_attendance_audit_logs")
 }
 
@@ -339,13 +351,17 @@ model AttendanceAuditLog {
 
 ## 4. Permissions & RBAC Architecture
 
-Permissions are registered in the existing permissions table in the shared database under categories ATTENDANCE and LEAVE:
+Permissions are registered in the shared CRM `permissions` / `role_permissions` tables under categories `Attendance` and `Leave`, and enforced live in both `cb_hrm` backend API routes (`requirePermission(...)` after IP restriction checks) and SSR/client UI components (`ADMIN` bypasses all permission checks):
 
-- `ATTENDANCE_MARK`: Punch in/out, take breaks, and request regularizations (Assigned to: `BROKER`, `ACCOUNTANT`; blocked for `ADMIN`/`OWNER`)
-- `ATTENDANCE_VIEW_ALL`: View Admin Dashboard, company-wide attendance timelines, and employee calendars (Assigned to: `ADMIN`)
-- `ATTENDANCE_EDIT`: Edit/regularize records and approve/reject employee regularization requests (Assigned to: `ADMIN`)
-- `LEAVE_REQUEST`: Submit personal leave requests (Assigned to: `BROKER`, `ACCOUNTANT`; blocked for `ADMIN`/`OWNER`)
-- `LEAVE_APPROVE`: Approve or reject employee leave requests (Assigned to: `ADMIN`)
+- `attendance:mark`: Punch in/out, take breaks, and request regularizations (Assigned to employee roles; blocked for `ADMIN`/`OWNER`)
+- `attendance:view-all`: View `/admin/attendance` company-wide timelines and employee calendars (Assigned to `ADMIN`; toggleable in CRM)
+- `attendance:edit`: Edit/regularize attendance & break records (`AttendanceEditModal`) and approve/reject employee regularization requests on `/admin/regularizations` (Assigned to `ADMIN`; toggleable in CRM)
+- `attendance:audit-log`: View Attendance & Break Audit History tab on `/admin/regularizations`, `[Audit]` drawer, and `GET /api/admin/audit-logs` for `ATTENDANCE`/`BREAK` (Assigned to `ADMIN`; toggleable in CRM)
+- `leave:request`: Submit personal leave requests (Assigned to employee roles; blocked for `ADMIN`/`OWNER`)
+- `leave:approve`: Approve or reject employee leave requests on `/admin/leaves` (Assigned to `ADMIN`; toggleable in CRM)
+- `leave:manage-balances`: Adjust employee leave balances (with mandatory reason) and run carry-forward rollover on `/admin/leaves` (Assigned to `ADMIN`; toggleable in CRM)
+- `leave:manage-types`: Create, update, deactivate, or delete leave types on `/admin/leaves` (Assigned to `ADMIN`; toggleable in CRM)
+- `leave:audit-log`: View Leave & Leave Balance Audit History tab on `/admin/leaves` and `GET /api/admin/audit-logs` for `LEAVE`/`LEAVE_BALANCE` (Assigned to `ADMIN`; toggleable in CRM)
 
 ---
 

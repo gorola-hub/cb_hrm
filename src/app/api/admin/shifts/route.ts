@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { createShift, listShifts } from '@/service/shift.service';
 
 const createShiftSchema = z.object({
@@ -14,7 +14,7 @@ const createShiftSchema = z.object({
 
 export async function GET() {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('shifts:manage');
     if (response) return response;
 
     const shifts = await listShifts();
@@ -26,7 +26,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('shifts:manage');
     if (response) return response;
 
     const body = await request.json().catch(() => null);

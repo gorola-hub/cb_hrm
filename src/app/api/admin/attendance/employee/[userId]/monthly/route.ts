@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { ALLOWED_ATTENDANCE_ROLES } from '@/lib/constants';
 import { getISTDateString } from '@/lib/dateUtils';
 import { findUserSummaryById } from '@/repository/adminAttendance.repository';
@@ -12,7 +12,7 @@ export async function GET(
   context: { params: Promise<{ userId: string }> }
 ) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('attendance:view-all');
     if (response) return response;
 
     const { userId } = await context.params;

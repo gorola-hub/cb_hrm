@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { rejectBreakRegularizationRequest } from '@/service/breakRegularization.service';
 
 const rejectSchema = z.object({
@@ -12,7 +12,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { user, response } = await requireAdminUser();
+    const { user, response } = await requirePermission('attendance:edit');
     if (response || !user) return response!;
 
     const body = await request.json().catch(() => null);

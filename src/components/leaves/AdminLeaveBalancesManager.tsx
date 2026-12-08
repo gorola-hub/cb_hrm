@@ -85,6 +85,11 @@ export function AdminLeaveBalancesManager() {
   async function handleAdjustSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!editTarget || saving) return;
+    const trimmedNotes = notes.trim();
+    if (!trimmedNotes) {
+      setError('A valid reason is required when adjusting employee leave balances.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -96,7 +101,7 @@ export function AdminLeaveBalancesManager() {
           leaveTypeId: editTarget.balance.leaveType.id,
           year,
           adjustedDays: Number(adjustedDays),
-          notes: notes.trim() || null,
+          notes: trimmedNotes,
         }),
       });
       const json = await res.json();
@@ -275,17 +280,22 @@ export function AdminLeaveBalancesManager() {
                   htmlFor="adj-notes"
                   className="block text-xs font-semibold uppercase text-muted-foreground mb-1 font-serif"
                 >
-                  Admin Notes
+                  Adjustment Reason <span className="text-red-400">*</span>
                 </label>
                 <input
                   id="adj-notes"
                   type="text"
+                  required
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g. Prorated mid-year joiner / Comp-off grant"
+                  placeholder="Required: e.g. Prorated mid-year joiner / Comp-off grant"
                   className="w-full rounded-xl bg-secondary border border-border px-3 py-2 text-sm text-foreground"
                 />
               </div>
+
+              {error && (
+                <p className="text-xs text-red-400 font-medium">{error}</p>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button

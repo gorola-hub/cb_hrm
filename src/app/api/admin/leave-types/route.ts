@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { createLeaveType, listLeaveTypes } from '@/service/leaveType.service';
 
 const createLeaveTypeSchema = z.object({
@@ -16,7 +16,7 @@ const createLeaveTypeSchema = z.object({
 
 export async function GET() {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('leave:manage-types');
     if (response) return response;
 
     const leaveTypes = await listLeaveTypes(false);
@@ -28,7 +28,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('leave:manage-types');
     if (response) return response;
 
     const body = await request.json().catch(() => null);

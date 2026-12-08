@@ -4,7 +4,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { History, Loader2, RefreshCw, Search } from 'lucide-react';
 import { extractApiErrorMessage } from '@/lib/apiError';
 
-type CategoryFilter = 'ALL' | 'ATTENDANCE' | 'BREAK';
+type AuditScope = 'ATTENDANCE' | 'LEAVE' | 'ALL';
+type CategoryFilter = 'ALL' | 'ATTENDANCE' | 'BREAK' | 'LEAVE' | 'LEAVE_BALANCE';
+
+const SCOPE_CATEGORIES: Record<AuditScope, readonly CategoryFilter[]> = {
+  ATTENDANCE: ['ALL', 'ATTENDANCE', 'BREAK'],
+  LEAVE: ['ALL', 'LEAVE', 'LEAVE_BALANCE'],
+  ALL: ['ALL', 'ATTENDANCE', 'BREAK', 'LEAVE', 'LEAVE_BALANCE'],
+};
 
 export interface AuditLedgerRow {
   id: string;
@@ -17,7 +24,7 @@ export interface AuditLedgerRow {
   newValue: string | null;
   reason: string;
   createdAt: string;
-  admin: {
+  actor: {
     id: string;
     name: string;
     email: string;
@@ -30,7 +37,7 @@ export interface AuditLedgerRow {
     email: string;
     alias?: string | null;
     empId?: string | null;
-  };
+  } | null;
   attendanceRecord?: {
     id: string;
     workDate: string;
@@ -41,9 +48,12 @@ export interface AuditLedgerRow {
 const CATEGORY_BADGE: Record<string, string> = {
   ATTENDANCE: 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30',
   BREAK: 'bg-amber-500/15 text-amber-700 dark:text-[#ffd700] border-amber-500/30',
+  LEAVE: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
+  LEAVE_BALANCE: 'bg-purple-500/15 text-purple-700 dark:text-purple-400 border-purple-500/30',
 };
 
-export function AdminAuditLogTable() {
+export function AdminAuditLogTable({ scope = 'ATTENDANCE' }: { scope?: AuditScope }) {
+  const categoryOptions = SCOPE_CATEGORIES[scope];
   const [category, setCategory] = useState<CategoryFilter>('ALL');
   const [workDate, setWorkDate] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -58,6 +68,10 @@ export function AdminAuditLogTable() {
       const params = new URLSearchParams();
       if (category !== 'ALL') {
         params.set('category', category);
+      } else if (scope === 'LEAVE') {
+        params.set('category', 'LEAVE_ALL');
+      } else if (scope === 'ATTENDANCE') {
+        params.set('category', 'ATTENDANCE_ALL');
       }
       if (workDate) {
         params.set('workDate', workDate);
@@ -70,14 +84,14 @@ export function AdminAuditLogTable() {
       if (res.ok && json.success) {
         setLogs(json.logs ?? []);
       } else {
-        setError(extractApiErrorMessage(json.error, 'Failed to load regularization audit logs'));
+        setError(extractApiErrorMessage(json.error, 'Failed to load audit logs'));
       }
     } catch {
-      setError('Network error while loading regularization audit logs');
+      setError('Network error while loading audit logs');
     } finally {
       setLoading(false);
     }
-  }, [category, workDate]);
+  }, [category, scope, workDate]);
 
   useEffect(() => {
     fetchLogs();
@@ -87,8 +101,8 @@ export function AdminAuditLogTable() {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return logs;
     return logs.filter((row) => {
-      const empName = `${row.employee.alias ?? ''} ${row.employee.name}`.toLowerCase();
-      const actorName = `${row.admin.alias ?? ''} ${row.admin.name}`.toLowerCase();
+      const empName = `${row.employee?.alias ?? ''} ${row.employee?.name ?? ''}`.toLowerCase();
+      const actorName = `${row.actor.alias ?? ''} ${row.actor.name}`.toLowerCase();
       const shiftDate = row.workDate || row.attendanceRecord?.workDate || '';
       return (
         empName.includes(q) ||
@@ -109,7 +123,7 @@ export function AdminAuditLogTable() {
             aria-label="Audit category filter"
             className="flex items-center gap-1 bg-secondary p-1 rounded-full border border-border"
           >
-            {(['ALL', 'ATTENDANCE', 'BREAK'] as const).map((cat) => (
+            {categoryOptions.map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -194,9 +208,9 @@ export function AdminAuditLogTable() {
             </thead>
             <tbody className="divide-y divide-border/70">
               {filteredLogs.map((row) => {
-                const actorDisplay = row.admin.alias || row.admin.name;
-                const roleDisplay = row.changedByRole || row.admin.role?.code || 'ADMIN';
-                const empDisplay = row.employee.alias || row.employee.name;
+                const actorDisplay = row.actor.alias || row.actor.name;
+                const roleDisplay = row.changedByRole || row.actor.role?.code || 'ADMIN';
+                const empDisplay = row.employee?.alias || row.employee?.name || 'System';
                 const shiftDate = row.workDate || row.attendanceRecord?.workDate;
                 const isRejection =
                   row.source === 'REQUEST_REJECTION' || row.newValue === 'REJECTED';

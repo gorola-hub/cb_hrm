@@ -112,7 +112,7 @@ describe('Phase 11 Step 11.4: Employee Regularization Requests Service', () => {
       where: { attendanceRecordId: staleRec.id },
     });
     expect(logs.length).toBeGreaterThanOrEqual(1);
-    expect(logs[0].adminId).toBe(adminId);
+    expect(logs[0].actorId).toBe(adminId);
   });
 
   it('TS-REQ-REG-002: submits regularization for unpunched Absent (A) weekday and creates attendance + audit log on approval', async () => {

@@ -20,6 +20,7 @@ import { LiveClock } from '@/components/attendance/LiveClock';
 import { AttendanceDonutChart } from '@/components/admin/AttendanceDonutChart';
 import { formatISTTime, formatSecondsAsDuration } from '@/lib/dateUtils';
 import { extractApiErrorMessage } from '@/lib/apiError';
+import { usePermissions } from '@/components/providers/PermissionProvider';
 
 interface DashboardKpis {
   totalEmployees: number;
@@ -84,17 +85,17 @@ interface PendingRegularizationPreviewItem {
 interface AdminDashboardData {
   workDate: string;
   isWeekend: boolean;
-  kpis: DashboardKpis;
+  kpis: DashboardKpis | null;
   filtersMeta?: {
     roles?: RoleOption[];
-  };
+  } | null;
   donut: {
     totalActive: number;
     presentCount: number;
     onLeaveCount: number;
     absentCount: number;
     weekOffCount: number;
-  };
+  } | null;
   onShiftAliases: OnShiftAliasItem[];
   onBreakEntries: OnBreakEntry[];
   totalBreaksSummary: TotalBreakSummaryItem[];
@@ -111,6 +112,11 @@ function formatLiveSeconds(startIso: string, nowMs: number): string {
 }
 
 export function AdminDashboard() {
+  const { hasPermission } = usePermissions();
+  const canViewAtt = hasPermission('attendance:view-all');
+  const canEditReg = hasPermission('attendance:edit');
+  const canApproveLeaves = hasPermission('leave:approve');
+
   const [explicitDate, setExplicitDate] = useState<string | null>(null);
   const [selectedRoles, setSelectedRoles] = useState<string[]>(['BROKER']);
   const [data, setData] = useState<AdminDashboardData | null>(null);
@@ -237,33 +243,37 @@ export function AdminDashboard() {
 
         <div className="flex flex-wrap items-center gap-3">
           <LiveClock />
-          <div className="flex items-center gap-1.5 bg-secondary p-1 rounded-full border border-border">
-            {roles.map((r) => {
-              const active = selectedRoles.includes(r.code);
-              return (
-                <button
-                  key={r.code}
-                  type="button"
-                  onClick={() => toggleRole(r.code)}
-                  className={`px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer font-serif ${
-                    active
-                      ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {r.name}
-                </button>
-              );
-            })}
-          </div>
+          {canViewAtt && (
+            <>
+              <div className="flex items-center gap-1.5 bg-secondary p-1 rounded-full border border-border">
+                {roles.map((r) => {
+                  const active = selectedRoles.includes(r.code);
+                  return (
+                    <button
+                      key={r.code}
+                      type="button"
+                      onClick={() => toggleRole(r.code)}
+                      className={`px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer font-serif ${
+                        active
+                          ? 'bg-zinc-900 text-[#ffd700] border border-amber-400/60'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {r.name}
+                    </button>
+                  );
+                })}
+              </div>
 
-          <input
-            type="date"
-            aria-label="Operational date"
-            value={explicitDate ?? data?.workDate ?? ''}
-            onChange={(e) => setExplicitDate(e.target.value || null)}
-            className="px-3 py-1.5 rounded-xl border border-border bg-card text-xs font-mono text-foreground"
-          />
+              <input
+                type="date"
+                aria-label="Operational date"
+                value={explicitDate ?? data?.workDate ?? ''}
+                onChange={(e) => setExplicitDate(e.target.value || null)}
+                className="px-3 py-1.5 rounded-xl border border-border bg-card text-xs font-mono text-foreground"
+              />
+            </>
+          )}
 
           <button
             type="button"
@@ -283,30 +293,32 @@ export function AdminDashboard() {
         </div>
       )}
 
-      {/* 6 KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        {kpiCards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <div
-              key={card.label}
-              className="rounded-2xl border border-border bg-card p-4 shadow-sm flex flex-col justify-between gap-2"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-muted-foreground font-serif">
-                  {card.label}
-                </span>
-                <Icon className={`w-4 h-4 ${card.accent}`} />
-              </div>
-              <div className="text-2xl font-bold font-mono text-foreground">
-                {card.value}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {canViewAtt && (
+        <>
+          {/* 6 KPI Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {kpiCards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <div
+                  key={card.label}
+                  className="rounded-2xl border border-border bg-card p-4 shadow-sm flex flex-col justify-between gap-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-muted-foreground font-serif">
+                      {card.label}
+                    </span>
+                    <Icon className={`w-4 h-4 ${card.accent}`} />
+                  </div>
+                  <div className="text-2xl font-bold font-mono text-foreground">
+                    {card.value}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
 
-      {/* Main Analytics Grid: Donut + On Shift + Currently on Breaks */}
+          {/* Main Analytics Grid: Donut + On Shift + Currently on Breaks */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Attendance Distribution Donut Chart */}
         <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
@@ -461,130 +473,138 @@ export function AdminDashboard() {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Pending Leave & Regularization Request Previews (Max 2 items + View All) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Pending Leave Requests */}
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm flex flex-col justify-between gap-4">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <CalendarClock className="w-4 h-4 text-amber-500 dark:text-[#ffd700]" />
-                <h2 className="text-sm font-bold uppercase tracking-wider text-foreground font-serif">
-                  Pending Leave Requests
-                </h2>
-                <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#ffd700]">
-                  {data?.pendingLeaveCount ?? 0}
-                </span>
-              </div>
-              <Link
-                href="/admin/leaves"
-                className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-[#ffd700] hover:underline"
-              >
-                <span>View All</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-
-            {!data || data.pendingLeavesPreview.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-4 text-center">
-                No pending leave requests.
-              </p>
-            ) : (
-              <ul className="space-y-2.5">
-                {data.pendingLeavesPreview.slice(0, 2).map((lv) => (
-                  <li
-                    key={lv.id}
-                    className="flex items-center justify-between rounded-xl border border-border/70 bg-background/60 px-3.5 py-2.5 text-xs"
-                  >
-                    <div>
-                      <p className="font-semibold text-foreground">
-                        {lv.user.alias || lv.user.name}
-                      </p>
-                      <p className="text-muted-foreground">
-                        {lv.leaveType.name} • {lv.startDate} to {lv.endDate}
-                      </p>
-                    </div>
-                    <span className="font-mono font-bold text-amber-700 dark:text-[#ffd700]">
-                      {lv.totalDays}d
+      {(canApproveLeaves || canEditReg) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Pending Leave Requests */}
+          {canApproveLeaves && (
+            <div className="rounded-2xl border border-border bg-card p-5 shadow-sm flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2">
+                    <CalendarClock className="w-4 h-4 text-amber-500 dark:text-[#ffd700]" />
+                    <h2 className="text-sm font-bold uppercase tracking-wider text-foreground font-serif">
+                      Pending Leave Requests
+                    </h2>
+                    <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#ffd700]">
+                      {data?.pendingLeaveCount ?? 0}
                     </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
+                  </div>
+                  <Link
+                    href="/admin/leaves"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-[#ffd700] hover:underline"
+                  >
+                    <span>View All</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
 
-        {/* Pending Regularization Requests */}
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm flex flex-col justify-between gap-4">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <FileCheck2 className="w-4 h-4 text-amber-500 dark:text-[#ffd700]" />
-                <h2 className="text-sm font-bold uppercase tracking-wider text-foreground font-serif">
-                  Pending Regularization Requests
-                </h2>
-                <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#ffd700]">
-                  {data?.pendingRegularizationCount ?? 0}
-                </span>
-              </div>
-              <Link
-                href="/admin/regularizations"
-                className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-[#ffd700] hover:underline"
-              >
-                <span>View All</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-
-            {!data || data.pendingRegularizationsPreview.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-4 text-center">
-                No pending regularization requests.
-              </p>
-            ) : (
-              <ul className="space-y-2.5">
-                {data.pendingRegularizationsPreview.slice(0, 2).map((reg) => {
-                  const isBreak = reg.kind === 'BREAK';
-                  return (
-                    <li
-                      key={`${reg.kind ?? 'ATTENDANCE'}-${reg.id}`}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/60 px-3.5 py-2.5 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-semibold text-foreground">
-                            {reg.user.alias || reg.user.name}
-                          </p>
-                          <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                              isBreak
-                                ? 'bg-amber-500/15 text-amber-700 dark:text-[#ffd700] border-amber-500/30'
-                                : 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30'
-                            }`}
-                          >
-                            {isBreak ? `BREAK • ${reg.action ?? 'EDIT'}` : 'ATTENDANCE'}
-                          </span>
-                        </div>
-                        <p className="text-muted-foreground truncate mt-0.5">{reg.reason}</p>
-                      </div>
-                      <div className="text-right shrink-0 font-mono text-[11px] text-muted-foreground">
-                        <div>{reg.workDate}</div>
+                {!data || data.pendingLeavesPreview.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4 text-center">
+                    No pending leave requests.
+                  </p>
+                ) : (
+                  <ul className="space-y-2.5">
+                    {data.pendingLeavesPreview.slice(0, 2).map((lv) => (
+                      <li
+                        key={lv.id}
+                        className="flex items-center justify-between rounded-xl border border-border/70 bg-background/60 px-3.5 py-2.5 text-xs"
+                      >
                         <div>
-                          {isBreak
-                            ? reg.action === 'DELETE'
-                              ? 'Remove Break'
-                              : `${formatISTTime(reg.requestedBreakStart)} – ${formatISTTime(reg.requestedBreakEnd)}`
-                            : `${formatISTTime(reg.requestedPunchIn)} – ${formatISTTime(reg.requestedPunchOut)}`}
+                          <p className="font-semibold text-foreground">
+                            {lv.user.alias || lv.user.name}
+                          </p>
+                          <p className="text-muted-foreground">
+                            {lv.leaveType.name} • {lv.startDate} to {lv.endDate}
+                          </p>
                         </div>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
+                        <span className="font-mono font-bold text-amber-700 dark:text-[#ffd700]">
+                          {lv.totalDays}d
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Pending Regularization Requests */}
+          {canEditReg && (
+            <div className="rounded-2xl border border-border bg-card p-5 shadow-sm flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2">
+                    <FileCheck2 className="w-4 h-4 text-amber-500 dark:text-[#ffd700]" />
+                    <h2 className="text-sm font-bold uppercase tracking-wider text-foreground font-serif">
+                      Pending Regularization Requests
+                    </h2>
+                    <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#ffd700]">
+                      {data?.pendingRegularizationCount ?? 0}
+                    </span>
+                  </div>
+                  <Link
+                    href="/admin/regularizations"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-[#ffd700] hover:underline"
+                  >
+                    <span>View All</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+
+                {!data || data.pendingRegularizationsPreview.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4 text-center">
+                    No pending regularization requests.
+                  </p>
+                ) : (
+                  <ul className="space-y-2.5">
+                    {data.pendingRegularizationsPreview.slice(0, 2).map((reg) => {
+                      const isBreak = reg.kind === 'BREAK';
+                      return (
+                        <li
+                          key={`${reg.kind ?? 'ATTENDANCE'}-${reg.id}`}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/60 px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="font-semibold text-foreground">
+                                {reg.user.alias || reg.user.name}
+                              </p>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                  isBreak
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-[#ffd700] border-amber-500/30'
+                                    : 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30'
+                                }`}
+                              >
+                                {isBreak ? `BREAK • ${reg.action ?? 'EDIT'}` : 'ATTENDANCE'}
+                              </span>
+                            </div>
+                            <p className="text-muted-foreground truncate mt-0.5">{reg.reason}</p>
+                          </div>
+                          <div className="text-right shrink-0 font-mono text-[11px] text-muted-foreground">
+                            <div>{reg.workDate}</div>
+                            <div>
+                              {isBreak
+                                ? reg.action === 'DELETE'
+                                  ? 'Remove Break'
+                                  : `${formatISTTime(reg.requestedBreakStart)} – ${formatISTTime(reg.requestedBreakEnd)}`
+                                : `${formatISTTime(reg.requestedPunchIn)} – ${formatISTTime(reg.requestedPunchOut)}`}
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

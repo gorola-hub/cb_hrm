@@ -19,6 +19,7 @@ import {
 } from '@/service/leaveBalance.service';
 import { EXCLUDED_LEAVE_APPLICANT_ROLES } from '@/lib/constants';
 import { getISTFinancialYear } from '@/lib/dateUtils';
+import { isNonAdminSelfAction } from '@/service/permission.service';
 
 export type LeaveRecordWithUsers = Awaited<ReturnType<typeof findLeavesByUserId>>[number];
 
@@ -313,6 +314,17 @@ export async function approveLeaveRequest(
     };
   }
 
+  if (await isNonAdminSelfAction(adminId, existing.userId)) {
+    return {
+      success: false,
+      error: {
+        code: 'SELF_ACTION_FORBIDDEN',
+        message: 'You cannot approve your own leave request.',
+        status: 403,
+      },
+    };
+  }
+
   if (existing.leaveType.isPaid) {
     const detailsByYear = enumerateWeekdayDetailsByYear(existing.startDate, existing.endDate);
     for (const [year, { count: daysNeeded, maxMonth }] of detailsByYear.entries()) {
@@ -388,6 +400,18 @@ export async function rejectLeaveRequest(
     };
   }
 
-  const leave = await repoRejectLeaveRequest(leaveId, adminId, trimmedNotes);
+  if (await isNonAdminSelfAction(adminId, existing.userId)) {
+    return {
+      success: false,
+      error: {
+        code: 'SELF_ACTION_FORBIDDEN',
+        message: 'You cannot reject your own leave request.',
+        status: 403,
+      },
+    };
+  }
+
+  const workDates = enumerateWeekdays(existing.startDate, existing.endDate);
+  const leave = await repoRejectLeaveRequest(leaveId, adminId, trimmedNotes, workDates.length);
   return { success: true, leave };
 }

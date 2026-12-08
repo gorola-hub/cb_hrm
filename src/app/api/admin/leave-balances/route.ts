@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { errorResponse, requireAdminUser } from '@/lib/apiHelpers';
+import { errorResponse, requirePermission } from '@/lib/apiHelpers';
 import { getISTFinancialYear } from '@/lib/dateUtils';
 import { listCompanyLeaveBalances } from '@/service/leaveBalance.service';
 
 export async function GET(request: Request) {
   try {
-    const { response } = await requireAdminUser();
+    const { response } = await requirePermission('leave:manage-balances');
     if (response) return response;
 
     const { searchParams } = new URL(request.url);
