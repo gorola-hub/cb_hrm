@@ -91,6 +91,7 @@ interface PresentTodayEntry {
   status: string;
   firstPunchIn: string;
   lastPunchOut: string | null;
+  grossMinutes?: number;
   netWorkMinutes: number;
   completedBreakSeconds?: number;
   activeBreakStart?: string | null;
@@ -155,20 +156,14 @@ function getPresentStatusMeta(liveState: string, status: string) {
 
 function computePresentShiftSeconds(row: PresentTodayEntry, nowMs: number): number {
   if (row.liveState === 'ANOMALY_STALE' && !row.lastPunchOut) {
-    return Math.max(0, Math.round((row.netWorkMinutes || 0) * 60));
+    return Math.max(0, Math.round(((row.grossMinutes ?? row.netWorkMinutes) || 0) * 60));
   }
-  const baseBreakSecs = row.completedBreakSeconds ?? 0;
-  const activeBreakExtra = row.activeBreakStart
-    ? Math.max(0, Math.floor((nowMs - new Date(row.activeBreakStart).getTime()) / 1000))
-    : 0;
 
   if (!row.lastPunchOut) {
-    const grossSecs = computeSpanSeconds(row.firstPunchIn, null, undefined, nowMs);
-    return Math.max(0, grossSecs - (baseBreakSecs + activeBreakExtra));
+    return computeSpanSeconds(row.firstPunchIn, null, row.grossMinutes, nowMs);
   }
 
-  const grossSecs = computeSpanSeconds(row.firstPunchIn, row.lastPunchOut);
-  return Math.max(0, grossSecs - baseBreakSecs);
+  return computeSpanSeconds(row.firstPunchIn, row.lastPunchOut, row.grossMinutes);
 }
 
 function formatLiveSeconds(startIso: string, nowMs: number): string {

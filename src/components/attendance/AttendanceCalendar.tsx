@@ -305,10 +305,10 @@ export function AttendanceCalendar({
 
           <div className="bg-secondary border border-border rounded-xl p-3 col-span-2 sm:col-span-1">
             <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider font-serif">
-              Total Net Hours
+              Total Work Hours
             </div>
             <div className="text-xl font-bold font-mono text-foreground mt-1">
-              {(calendarData.summary.totalNetMinutes / 60).toFixed(1)}h
+              {(calendarData.summary.totalGrossMinutes / 60).toFixed(1)}h
             </div>
           </div>
         </div>
@@ -398,9 +398,9 @@ export function AttendanceCalendar({
                         >
                           {badge.label}
                         </span>
-                        {day.netWorkMinutes > 0 && (
+                        {day.grossMinutes > 0 && (
                           <span className="text-[10px] font-mono text-muted-foreground font-medium">
-                            {(day.netWorkMinutes / 60).toFixed(1)}h
+                            {(day.grossMinutes / 60).toFixed(1)}h
                           </span>
                         )}
                       </div>

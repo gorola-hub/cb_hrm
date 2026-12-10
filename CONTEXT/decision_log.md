@@ -449,6 +449,35 @@ Previously, only Administrators could initiate attendance corrections via the `[
 #### Rationale
 - Zero DB schema changes; strictly separating real punch-ins from `LV`/`WO`/`A` records ensures accurate headcounts without conflating leave placeholders with physical attendance, while portal tooltips completely eliminate scroll-container boundary jitter.
 
+---
+
+## Decision 20: Evaluate Attendance Status & UI Work/Shift Time on Total Shift Time (`grossMinutes`), Plus One-Time Backfill Migration (2026-12-11)
+
+#### Context
+1. Previously, attendance completion status (`P` / `HD` / `A`) and UI duration readouts evaluated **`netWorkMinutes`** (`(lastPunchOut - firstPunchIn) - totalBreakMinutes`), deducting break minutes from the shift total before checking the `>= 450` mins (`7.5h` → `P`) and `>= 300` mins (`5.0h` → `HD`) cutoffs.
+2. Business policy defines the `7.5h` (`450m`) and `5.0h` (`300m`) thresholds against **total shift time** (`grossMinutes` = working + breaks, i.e., `lastPunchOut - firstPunchIn`), and expects all attendance/dashboard duration displays — including `/admin/attendance` (`Work Time` heading kept intact), Admin Dashboard (`Present Today` `Shift Time`), Employee Calendar (`Work Hours` & day cells), `PunchCard`, and `DayDetailModal` — to display total shift time rather than break-subtracted net work time.
+3. Existing completed database rows in `hrm_attendance_records` were previously sealed using `netWorkMinutes` and must be recalculated cleanly without modifying Railway's Start Command or re-running updates on future deploys.
+
+#### Decision
+- **Status Evaluation on Total Shift Time (`grossMinutes`):**
+  - Update `evaluateAttendanceStatus(totalShiftMinutes)` (same thresholds: `>= 450` → `'P'`, `>= 300` → `'HD'`, `< 300` → `'A'`) and pass **`grossMinutes`** (never `netWorkMinutes`) across all backend evaluation sites:
+    1. `punchOut()` in `src/service/attendance.service.ts` (both open-break auto-close and standard punch-out paths)
+    2. `prepareRegularizationTx()` in `src/service/adminAttendance.service.ts`
+    3. `approveBreakRegularizationInTransaction()` in `src/repository/breakRegularization.repository.ts` (editing breaks still recalculates `totalBreakMinutes` & `netWorkMinutes` for reference, without altering `P`/`HD`/`A` when `grossMinutes` is unchanged)
+  - Keep `grossMinutes`, `totalBreakMinutes`, and `netWorkMinutes` persisted on `hrm_attendance_records` (zero schema column drops or breaking API removals; no new Prisma schema columns needed).
+- **Total-Time UI Alignment Across Admin & Employee Portals:**
+  - `/admin/attendance` (`LiveRosterTable.tsx`): Keep the column heading **`Work Time`**, while updating `computeWorkSeconds()` and total-hour readouts to show total shift span (`grossSeconds` / `grossMinutes`).
+  - `/dashboard` (`AdminDashboard.tsx` & `adminAttendance.service.ts`): Pass `grossMinutes` in `presentTodayEntries` and compute `Present Today` → **`Shift Time`** using total span (`computeSpanSeconds`, falling back to `grossMinutes` for `ANOMALY_STALE`) instead of subtracting breaks.
+  - Employee Calendar (`AttendanceCalendar.tsx`): Show total shift hours (`summary.totalGrossMinutes` and `(day.grossMinutes / 60).toFixed(1)h` day badges) under clean `Total Work Hours` labeling.
+  - `PunchCard.tsx` & `DayDetailModal.tsx`: Replace `Net Working Time` / `Net Working` break-subtracted labels with **`Total Work Time`** / **`Work Time`** displaying gross total span alongside `Gross Elapsed` / `Gross Duration` and `Total Breaks`.
+- **One-Time Prisma SQL Data Backfill Migration (No Start Command Change):**
+  - Author a strictly `hrm_*`-scoped Prisma migration (`prisma/migrations/<ts>_backfill_status_from_gross_minutes/migration.sql`) executing a single-pass `UPDATE "hrm_attendance_records"` for completed records (`"status" IN ('P', 'HD', 'A') AND "lastPunchOut" IS NOT NULL`, including `isRegularized = true` rows, leaving `IN_PROGRESS`, `LV`, `WO`, and `ANOMALY_STALE` untouched) wherever saved `status` differs from `grossMinutes` thresholds.
+  - Runs automatically **once** on deploy via the existing `npx prisma migrate deploy && npm run start` Start Command (`_prisma_migrations` prevents any re-execution on future deploys) and complies with `scripts/verify-hrm-migrations.mjs`.
+
+#### Rationale
+- Matches payroll/operations policy (`450m` / `300m` measured on total shift span) with zero destructive schema changes (`netWorkMinutes` stays preserved in DB).
+- A pure SQL Prisma migration passes migration isolation checks, runs strictly once via `_prisma_migrations`, avoids `tsx` devDependency issues in production containers, and keeps Railway's Start Command untouched.
+
 
 
 

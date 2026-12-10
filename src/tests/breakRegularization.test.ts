@@ -285,5 +285,41 @@ describe('Phase 12 Step 12.3: Separate Break Regularization Workflow (Including 
     expect(directRes.record.totalBreakMinutes).toBe(25);
     expect(directRes.record.netWorkMinutes).toBe(515);
     expect(directRes.record.breaks).toHaveLength(1);
+
+    // TS-CALC-004: Adding/editing a break that brings netWorkMinutes < 450 does NOT downgrade P -> HD
+    // when grossMinutes >= 450 (Decision 20)
+    const att470 = await prisma.attendanceRecord.create({
+      data: {
+        userId: broker2Id,
+        shiftId: shift1900Id,
+        workDate: '2026-12-03',
+        firstPunchIn: new Date('2026-12-03T19:00:00+05:30'),
+        lastPunchOut: new Date('2026-12-04T02:50:00+05:30'), // 470 gross
+        grossMinutes: 470,
+        totalBreakMinutes: 0,
+        netWorkMinutes: 470,
+        status: 'P',
+      },
+    });
+    const addBigBreak = await submitBreakRegularizationRequest(
+      broker2Id,
+      {
+        attendanceRecordId: att470.id,
+        action: 'ADD',
+        requestedBreakStart: '2026-12-03T22:00:00+05:30',
+        requestedBreakEnd: '2026-12-03T22:45:00+05:30', // 45m -> net = 425 (< 450), gross still 470
+        reason: 'Logged break after punch out',
+      },
+      refNow
+    );
+    expect(addBigBreak.success).toBe(true);
+    if (!addBigBreak.success) return;
+
+    const appBig = await approveBreakRegularizationRequest(addBigBreak.request.id, adminId);
+    expect(appBig.success).toBe(true);
+    const updated470 = await prisma.attendanceRecord.findUnique({ where: { id: att470.id } });
+    expect(updated470?.totalBreakMinutes).toBe(45);
+    expect(updated470?.netWorkMinutes).toBe(425);
+    expect(updated470?.status).toBe('P');
   });
 });

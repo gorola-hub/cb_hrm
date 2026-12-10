@@ -194,7 +194,7 @@ export async function punchOut(userId: string, punchTime: Date = new Date()): Pr
         Math.round((punchTime.getTime() - activeRecord.firstPunchIn.getTime()) / 60000)
       );
       const netWorkMinutes = Math.max(0, grossMinutes - totalBreakMinutes);
-      const finalStatus = evaluateAttendanceStatus(netWorkMinutes);
+      const finalStatus = evaluateAttendanceStatus(grossMinutes);
 
       const updatedRecord = await tx.attendanceRecord.update({
         where: { id: activeRecord.id },
@@ -227,7 +227,7 @@ export async function punchOut(userId: string, punchTime: Date = new Date()): Pr
   );
   const totalBreakMinutes = activeRecord.totalBreakMinutes || 0;
   const netWorkMinutes = Math.max(0, grossMinutes - totalBreakMinutes);
-  const finalStatus = evaluateAttendanceStatus(netWorkMinutes);
+  const finalStatus = evaluateAttendanceStatus(grossMinutes);
 
   const updatedRecord = await closeAttendanceRecord(activeRecord.id, {
     lastPunchOut: punchTime,

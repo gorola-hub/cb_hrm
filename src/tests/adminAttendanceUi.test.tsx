@@ -147,6 +147,42 @@ describe('Phase 8 Admin Attendance Command Center UI Components', () => {
             auditLogCount: 1,
             liveState: 'ANOMALY_STALE',
           },
+          {
+            user: {
+              id: 'usr_3',
+              name: 'Sam Closed',
+              email: 'sam@capitalbridgelogistics.com',
+              empId: 'EMP003',
+              alias: 'Sam',
+              role: { id: 'r1', code: 'BROKER', name: 'Broker' },
+              designation: null,
+            },
+            assignedShift: null,
+            attendance: {
+              id: 'att_3',
+              workDate: '2026-11-26',
+              firstPunchIn: '2026-11-26T13:00:00.000Z',
+              lastPunchOut: '2026-11-26T22:00:00.000Z',
+              grossMinutes: 540,
+              totalBreakMinutes: 45,
+              netWorkMinutes: 495,
+              isLate: false,
+              lateMinutes: 0,
+              status: 'P',
+              isRegularized: false,
+            },
+            breaks: [
+              {
+                id: 'brk_2',
+                breakStart: '2026-11-26T16:00:00.000Z',
+                breakEnd: '2026-11-26T16:45:00.000Z',
+                durationMinutes: 45,
+              },
+            ],
+            activeBreak: null,
+            auditLogCount: 0,
+            liveState: 'COMPLETED',
+          },
         ],
       },
     };
@@ -199,9 +235,15 @@ describe('Phase 8 Admin Attendance Command Center UI Components', () => {
       expect(screen.queryByText('On Shift Now')).toBeNull();
       expect(screen.queryByText('Late Today')).toBeNull();
 
-      // Timeline bars & columns present
+      // Timeline bars & columns present (`Work Time` header preserved with total shift time value)
       expect(screen.getAllByTestId('shift-timeline-bar').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText('Work Time')).toBeInTheDocument();
       expect(screen.getByText('Alex')).toBeInTheDocument();
+      const samRow = screen.getByText('Sam').closest('tr');
+      expect(samRow).not.toBeNull();
+      expect(samRow).toHaveTextContent('9h 0m 0s');
+      expect(samRow).toHaveTextContent('45m 0s');
+      expect(samRow).not.toHaveTextContent('8h 15m 0s');
       expect(screen.getByText(/regularized/i)).toBeInTheDocument();
 
       // Click employee alias/button to open Employee Calendar Modal

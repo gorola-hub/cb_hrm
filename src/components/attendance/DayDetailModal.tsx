@@ -114,10 +114,6 @@ export function DayDetailModal({
           isLiveDay ? nowMs : undefined
         )
       : Math.max(0, Math.round(day.grossMinutes * 60));
-  const netSeconds =
-    day.firstPunchIn && (day.lastPunchOut || isLiveDay)
-      ? Math.max(0, grossSeconds - breakSeconds)
-      : Math.max(0, Math.round(day.netWorkMinutes * 60));
 
   function getStatusLabel(status: MonthDayAttendance['status']) {
     switch (status) {
@@ -450,10 +446,10 @@ export function DayDetailModal({
 
           <div className="bg-secondary border border-border rounded-xl p-4 min-h-[88px] flex flex-col justify-center text-center">
             <div className="text-[11px] font-semibold text-muted-foreground uppercase font-serif">
-              Net Working
+              Work Time
             </div>
             <div className="text-base font-bold font-mono text-emerald-500 dark:text-emerald-400 mt-1.5 tabular-nums">
-              {formatSecondsAsDuration(netSeconds)}
+              {formatSecondsAsDuration(grossSeconds)}
             </div>
           </div>
         </div>

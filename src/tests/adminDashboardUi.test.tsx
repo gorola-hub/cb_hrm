@@ -74,8 +74,9 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
           status: 'P',
           firstPunchIn: '2026-12-07T18:30:00+05:30',
           lastPunchOut: '2026-12-08T03:30:00+05:30',
-          netWorkMinutes: 540,
-          completedBreakSeconds: 0,
+          grossMinutes: 540,
+          netWorkMinutes: 495,
+          completedBreakSeconds: 2700,
           activeBreakStart: null,
         },
         {
@@ -107,6 +108,7 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
           status: 'ANOMALY_STALE',
           firstPunchIn: '2026-12-06T19:00:00+05:30',
           lastPunchOut: null,
+          grossMinutes: 900,
           netWorkMinutes: 0,
           completedBreakSeconds: 0,
           activeBreakStart: null,
@@ -211,7 +213,11 @@ describe('Phase 11 Step 11.6: Admin Dashboard & Donut Chart UI', () => {
     expect(presentTodayCard).toHaveTextContent('Dallas');
     expect(presentTodayCard).toHaveTextContent('Seattle');
     expect(presentTodayCard).toHaveTextContent('18:30 → 03:30');
+    // Dallas worked 18:30 -> 03:30 (9h gross) with 45m breaks -> Shift Time MUST show 9h 0m 0s (total time)
     expect(presentTodayCard).toHaveTextContent('9h 0m 0s');
+    expect(presentTodayCard).not.toHaveTextContent('8h 15m 0s');
+    // Seattle ANOMALY_STALE uses grossMinutes fallback (900m -> 15h 0m 0s)
+    expect(presentTodayCard).toHaveTextContent('15h 0m 0s');
 
     const breakSummaryCard = screen.getByTestId('daily-break-summary-card');
     expect(breakSummaryCard).toHaveTextContent('Daily Break Summary');

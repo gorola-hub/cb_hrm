@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { punchIn, punchOut, getTodayShiftState } from '@/service/attendance.service';
+import { startBreak, endBreak } from '@/service/break.service';
 import { getUserActiveShift } from '@/repository/attendance.repository';
 import { prisma } from '@/lib/prisma';
 
@@ -132,45 +133,87 @@ describe('IST Night-Shift Engine & Attendance Punch-In/Out Core', () => {
     expect(nov1Record).toBeNull();
   });
 
-  it('TS-CALC-001: Punch-out with >= 450 net minutes evaluates to Present (P)', async () => {
-    // 8 hours shift (480 mins)
+  it('TS-CALC-001: Punch-out with >= 450 total (gross) minutes evaluates to Present (P) even if net < 450', async () => {
+    // 470 mins total (19:00 IST -> 02:50 IST next day) with 40 mins break -> netWorkMinutes = 430 < 450, gross = 470 >= 450 -> P
     const inTime = new Date('2026-11-24T13:30:00.000Z'); // 19:00 IST
-    const outTime = new Date('2026-11-24T21:30:00.000Z'); // 03:00 IST next day
+    const outTime = new Date('2026-11-24T21:20:00.000Z'); // 02:50 IST next day
     await punchIn(testUserId, inTime);
+    await startBreak(testUserId, new Date('2026-11-24T16:00:00.000Z'));
+    await endBreak(testUserId, new Date('2026-11-24T16:40:00.000Z'));
 
     const outResult = await punchOut(testUserId, outTime);
     expect(outResult.success).toBe(true);
     if (outResult.success) {
+      expect(outResult.record.grossMinutes).toBe(470);
+      expect(outResult.record.totalBreakMinutes).toBe(40);
+      expect(outResult.record.netWorkMinutes).toBe(430);
       expect(outResult.record.status).toBe('P');
-      expect(outResult.record.netWorkMinutes).toBe(480);
+    }
+
+    // Exact boundary: 450 total mins -> P
+    await prisma.breakRecord.deleteMany({ where: { attendanceRecord: { userId: testUserId } } });
+    await prisma.attendanceRecord.deleteMany({ where: { userId: testUserId } });
+    await punchIn(testUserId, new Date('2026-11-25T13:30:00.000Z'));
+    const boundaryOut = await punchOut(
+      testUserId,
+      new Date('2026-11-25T13:30:00.000Z'.replace('13:30', '21:00'))
+    );
+    expect(boundaryOut.success).toBe(true);
+    if (boundaryOut.success) {
+      expect(boundaryOut.record.grossMinutes).toBe(450);
+      expect(boundaryOut.record.status).toBe('P');
     }
   });
 
-  it('TS-CALC-002: Punch-out with 300 to 449 net minutes evaluates to Half Day (HD)', async () => {
-    // 6 hours shift (360 mins)
+  it('TS-CALC-002: Punch-out with 300 to 449 total (gross) minutes evaluates to Half Day (HD) even if net < 300', async () => {
+    // 320 mins total with 40 mins break -> netWorkMinutes = 280 < 300, gross = 320 -> HD
     const inTime = new Date('2026-11-24T13:30:00.000Z');
-    const outTime = new Date('2026-11-24T19:30:00.000Z');
+    const outTime = new Date('2026-11-24T18:50:00.000Z'); // +320m
     await punchIn(testUserId, inTime);
+    await startBreak(testUserId, new Date('2026-11-24T15:00:00.000Z'));
+    await endBreak(testUserId, new Date('2026-11-24T15:40:00.000Z'));
 
     const outResult = await punchOut(testUserId, outTime);
     expect(outResult.success).toBe(true);
     if (outResult.success) {
+      expect(outResult.record.grossMinutes).toBe(320);
+      expect(outResult.record.netWorkMinutes).toBe(280);
       expect(outResult.record.status).toBe('HD');
-      expect(outResult.record.netWorkMinutes).toBe(360);
     }
+
+    // Exact boundaries: 449 mins -> HD, 300 mins -> HD
+    await prisma.breakRecord.deleteMany({ where: { attendanceRecord: { userId: testUserId } } });
+    await prisma.attendanceRecord.deleteMany({ where: { userId: testUserId } });
+    await punchIn(testUserId, new Date('2026-11-25T13:30:00.000Z'));
+    const upperHd = await punchOut(
+      testUserId,
+      new Date(new Date('2026-11-25T13:30:00.000Z').getTime() + 449 * 60000)
+    );
+    expect(upperHd.success).toBe(true);
+    if (upperHd.success) expect(upperHd.record.status).toBe('HD');
+
+    await prisma.attendanceRecord.deleteMany({ where: { userId: testUserId } });
+    await punchIn(testUserId, new Date('2026-11-26T13:30:00.000Z'));
+    const lowerHd = await punchOut(
+      testUserId,
+      new Date(new Date('2026-11-26T13:30:00.000Z').getTime() + 300 * 60000)
+    );
+    expect(lowerHd.success).toBe(true);
+    if (lowerHd.success) expect(lowerHd.record.status).toBe('HD');
   });
 
-  it('TS-CALC-003: Punch-out with < 300 net minutes evaluates to Absent (A)', async () => {
-    // 4 hours shift (240 mins)
+  it('TS-CALC-003: Punch-out with < 300 total (gross) minutes evaluates to Absent (A)', async () => {
+    // 299 mins total -> Absent (A)
     const inTime = new Date('2026-11-24T13:30:00.000Z');
-    const outTime = new Date('2026-11-24T17:30:00.000Z');
+    const outTime = new Date(inTime.getTime() + 299 * 60000);
     await punchIn(testUserId, inTime);
 
     const outResult = await punchOut(testUserId, outTime);
     expect(outResult.success).toBe(true);
     if (outResult.success) {
       expect(outResult.record.status).toBe('A');
-      expect(outResult.record.netWorkMinutes).toBe(240);
+      expect(outResult.record.grossMinutes).toBe(299);
+      expect(outResult.record.netWorkMinutes).toBe(299);
     }
   });
 

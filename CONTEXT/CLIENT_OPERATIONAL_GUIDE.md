@@ -92,14 +92,14 @@ All employee onboarding, role assignment, and access deactivation happens in ONE
            v
 +---------------------------------------------------------------+
 |                  Automatic Hours Calculation                  |
-|          Total Work Time = (Punch Out - Punch In) - Breaks    |
+|          Total Work Time = Punch Out - Punch In               |
 +---------------------------------------------------------------+
            |
-           +-------------> Net >= 7.5 hrs  ----->  [ P ] Present (Full Day)
+           +-------------> Total >= 7.5 hrs  --->  [ P ] Present (Full Day)
            |
-           +-------------> Net 5 to 7.5 hrs ---->  [ HD ] Half Day
+           +-------------> Total 5 to 7.5 hrs -->  [ HD ] Half Day
            |
-           +-------------> Net < 5.0 hrs  ------>  [ A ] Absent
+           +-------------> Total < 5.0 hrs  ---->  [ A ] Absent
 
 
 ### Step 1: Logging In to the Portal
@@ -142,15 +142,15 @@ All employee onboarding, role assignment, and access deactivation happens in ONE
 
 ### Step 7: Ending the Night Shift (Morning Punch-Out)
 - At 03:40 AM the next morning, employee clicks [PUNCH OUT].
-- System computes: Total Gross Time minus Total Break Time = Net Work Time.
-- If Net Time >= 7.5 hours -> Marked P (Present).
+- System computes Total Shift Time (`Punch Out - Punch In`), Total Break Time, and Net Time (`Gross - Breaks`).
+- If Total Time >= 7.5 hours -> Marked P (Present) (`5.0–7.5h` -> `HD`, `< 5.0h` -> `A`).
 - Shift is recorded under the start date (e.g. Oct 31), leaving the next day (Nov 1) clean and ready.
 
 ### Step 8: Personal Attendance Calendar, Timeline & Regularization Requests
 - Monthly Calendar Grid: Color-coded by status (P=Green, HD=Orange, A=Red, LV=Blue, WO=Grey, L=Late tag).
 - Each day cell displays the punch-in and punch-out IST times (`18:55 - 03:35`), `<firstPunchIn> - --:--` for `STALE`, and `--:--` for `A`.
 - Clicking any date opens a Day Detail Card showing:
-  - Exact punch-in & punch-out times and net hours worked
+  - Exact punch-in & punch-out times and total shift hours worked (`Gross` + breaks)
   - Visual Shift Timeline Bar (working intervals in green/blue, breaks in red, hover tooltips for duration)
   - Itemized Break Audit Trail (every individual break with start/end times and durations)
   - For past/current `STALE`, `A`, `HD`, or `P` days, employees (`BROKER`, `ACCOUNTANT`) can click **[Request Regularization]** to propose punch-in/out times with a mandatory reason.
@@ -200,7 +200,7 @@ All employee onboarding, role assignment, and access deactivation happens in ONE
 
 ### Step 2: Live Attendance Timeline & Employee Calendars (`/admin/attendance`)
 - Automatically stays on the active night-shift operational date after 12:00 AM IST until afternoon rollover.
-- Displays a per-employee **Timeline Roster Table** (Alias, Status, proportional Work/Break Timeline Bar with hover durations, Total Work Time, Total Breaks, Total Break Time).
+- Displays a per-employee **Timeline Roster Table** (Alias, Status, proportional Work/Break Timeline Bar with hover durations, Work Time [total shift time], Total Breaks, Total Break Time).
 - Clicking any employee opens their monthly Attendance Calendar modal — Admins can also click any day in that calendar and click **[Regularize Attendance & Breaks]** directly inside the detail modal (in addition to row **[Regularize]** and **[Audit]** controls).
 
 ### Step 3: Regularizations, Break Requests & Audit History (`/admin/regularizations`)

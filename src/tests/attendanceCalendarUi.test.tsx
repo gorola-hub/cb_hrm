@@ -205,6 +205,11 @@ describe('Phase 11 Step 11.5: Calendar Cell Punch Times, ShiftTimelineBar & DayD
       expect(leaveCell.querySelectorAll('span')[0]).toHaveTextContent('--:--');
       expect(leaveCell.querySelectorAll('span')[1]).toHaveTextContent('--:--');
       expect(screen.queryByText('00:00')).toBeNull();
+
+      // Summary and day hours use total shift time (totalGrossMinutes = 540 -> 9.0h; Day 3 = 525 -> 8.8h)
+      expect(screen.getByText('Total Work Hours')).toBeInTheDocument();
+      expect(screen.getByText('9.0h')).toBeInTheDocument();
+      expect(screen.getByText('8.8h')).toBeInTheDocument();
     });
 
     // Week Off has no time footer
@@ -273,5 +278,38 @@ describe('Phase 11 Step 11.5: Calendar Cell Punch Times, ShiftTimelineBar & DayD
     rerender(<DayDetailModal day={staleDay} onClose={vi.fn()} readOnly />);
     expect(screen.queryByRole('button', { name: /request regularization/i })).toBeNull();
     expect(screen.getByTestId('shift-timeline-bar')).toBeInTheDocument();
+
+    // Closed day with 45m break shows total shift time (9h 0m 0s) in Work Time card (not 8h 15m 0s net)
+    const closedDayWithBreaks = {
+      date: '2026-12-03',
+      dayNumber: 3,
+      dayOfWeek: 'Thursday',
+      isWeekend: false,
+      status: 'P',
+      isLate: false,
+      lateMinutes: 0,
+      grossMinutes: 540,
+      totalBreakMinutes: 45,
+      netWorkMinutes: 495,
+      firstPunchIn: new Date('2026-12-03T18:30:00+05:30'),
+      lastPunchOut: new Date('2026-12-04T03:30:00+05:30'),
+      isRegularized: false,
+      breaks: [
+        {
+          id: 'brk_day_1',
+          attendanceRecordId: 'att_day_3',
+          breakStart: new Date('2026-12-03T21:00:00+05:30'),
+          breakEnd: new Date('2026-12-03T21:45:00+05:30'),
+          durationMinutes: 45,
+          createdAt: new Date('2026-12-03T21:00:00+05:30'),
+          updatedAt: new Date('2026-12-03T21:45:00+05:30'),
+        },
+      ],
+    } as MonthDayAttendance;
+    rerender(<DayDetailModal day={closedDayWithBreaks} onClose={vi.fn()} readOnly />);
+    expect(screen.getByText('Work Time')).toBeInTheDocument();
+    expect(screen.queryByText('Net Working')).toBeNull();
+    expect(screen.getAllByText('9h 0m 0s').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText('8h 15m 0s')).toBeNull();
   });
 });

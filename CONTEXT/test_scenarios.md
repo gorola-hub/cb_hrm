@@ -121,20 +121,27 @@ All API endpoints and form validations must return standardized JSON error envel
 
 ### 2.4 Hours Calculation & Final Status Evaluation (`TS-CALC`)
 
-#### `TS-CALC-001`: Present Status ($\ge 7.5\text{ Hours Net}$)
-- **Given:** Shift duration with gross elapsed time of 510 minutes and total breaks of 40 minutes (Net = 470 mins $\ge 450$ mins).
-- **When:** Employee punches out.
-- **Then:** Status is updated from `IN_PROGRESS` to `P` (Present).
+#### `TS-CALC-001`: Present Status ($\ge 7.5\text{ Hours Total Shift Time}$)
+- **Given:** Shift duration with total elapsed (`grossMinutes`) of `470` minutes and total breaks of `40` minutes (`netWorkMinutes = 430 < 450`, while `grossMinutes = 470 >= 450`), plus exact boundary `grossMinutes = 450`.
+- **When:** Employee punches out (`punchOut` normal or open-break auto-close).
+- **Then:** Status evaluates from **total shift time (`grossMinutes`)** and transitions from `IN_PROGRESS` to **`P` (Present)** even when net work time is `< 450`.
 
-#### `TS-CALC-002`: Half-Day Status ($5.0\text{ to } 7.5\text{ Hours Net}$)
-- **Given:** Shift with gross elapsed time of 400 minutes and breaks of 30 minutes (Net = 370 mins).
+#### `TS-CALC-002`: Half-Day Status ($5.0\text{ to } 7.5\text{ Hours Total Shift Time}$)
+- **Given:** Shift with `grossMinutes = 320` and breaks of `40` minutes (`netWorkMinutes = 280 < 300`, while `300 <= grossMinutes < 450`), plus boundaries `grossMinutes = 300` and `449`.
 - **When:** Employee punches out.
-- **Then:** Status is updated to `HD` (Half Day).
+- **Then:** Status evaluates from **total shift time (`grossMinutes`)** and updates to **`HD` (Half Day)**.
 
-#### `TS-CALC-003`: Absent Status ($< 5.0\text{ Hours Net}$)
-- **Given:** Shift with gross elapsed time of 260 minutes and breaks of 20 minutes (Net = 240 mins).
+#### `TS-CALC-003`: Absent Status ($< 5.0\text{ Hours Total Shift Time}$)
+- **Given:** Shift with `grossMinutes = 260` (`netWorkMinutes = 240` with `20m` break, plus boundary `grossMinutes = 299`).
 - **When:** Employee punches out.
-- **Then:** Status is updated to `A` (Absent).
+- **Then:** Status evaluates from **total shift time (`grossMinutes`)** and updates to **`A` (Absent)**.
+
+#### `TS-CALC-004`: Regularization & Break-Edit Evaluation Independence (`grossMinutes`-Driven)
+- **Given:** Completed or regularized shift with `grossMinutes = 470` and initial break `20m` (`status = P`).
+- **When:**
+  - Admin directly regularizes punches (`POST /api/admin/attendance/regularize`) or approves an attendance regularization without explicit `status` override (`470m` gross, `40m` breaks); OR
+  - Admin approves a break regularization (`ADD`/`EDIT`/`DELETE`) adding `30m` more break (`totalBreakMinutes = 50m`, `netWorkMinutes = 420m < 450`, `grossMinutes` still `470m`).
+- **Then:** `totalBreakMinutes` and `netWorkMinutes` update cleanly in DB, and status evaluates strictly on `grossMinutes` so `status` stays **`P`** (never downgraded by added break minutes).
 
 ---
 
@@ -347,7 +354,7 @@ All API endpoints and form validations must return standardized JSON error envel
   - **Currently Working** card displays aliases strictly for the `2` `WORKING` employees (excluding `ON_BREAK`, `P`, `HD`, `ANOMALY_STALE`).
   - **Currently on Breaks** card shows the 1 employee on break with a live-ticking timer.
   - **Present Today** & **Daily Break Summary** render side-by-side tables:
-    - **Present Today** lists all `6` punched-in employees with **Agent**, **Status** (`Working`, `On Break`, `Punched Out`, `Half Day`, `Stale`), and **Shift Time** (net/elapsed duration above `punchIn → punchOut`/`Live`/`Stale`).
+    - **Present Today** lists all `6` punched-in employees with **Agent**, **Status** (`Working`, `On Break`, `Punched Out`, `Half Day`, `Stale`), and **Shift Time** (total elapsed/gross shift duration above `punchIn → punchOut`/`Live`/`Stale`, without subtracting breaks; `ANOMALY_STALE` falls back to `grossMinutes`).
     - **Daily Break Summary** lists **strictly** the `1` employee who took at least one break (`entry.breaks.length > 0`, omitting `0`-break agents) with **Agent**, **No. of Breaks** (`2`), and **Total Duration** (`22m` live).
   - **Pending Leave Requests** and **Pending Regularization Requests** cards each show strictly the **2 latest** `PENDING` items (`createdAt DESC`) with `View All` links to `/admin/leaves` and `/admin/regularizations`.
   - Edge case: When `totalEmployees = 0`, Donut chart renders empty-state ring cleanly with `0` center count and zero `NaN` errors; when `user.alias` is `null`, falls back cleanly to `user.name`.
@@ -382,9 +389,9 @@ All API endpoints and form validations must return standardized JSON error envel
 - **Given:** Employee punched in `19:00`, took Break #1 `21:00–21:20` (20m) and Break #2 `00:30–00:50` (20m), and punched out `04:00` (`gross = 540m`, `break = 40m`, `net = 500m`, `P`).
 - **When:** Admin opens `/admin/attendance`.
 - **Then:**
-  - Top KPI cards are absent from `/admin/attendance`; rows show Alias | Status | Timeline Bar | Total Work (`8h 20m`) | Total Breaks (`2`) | Total Break Time (`40m`) | Actions (`Regularize`, `Audit`).
+  - Top KPI cards are absent from `/admin/attendance`; column header remains **`Work Time`**, and rows show Alias | Status | Timeline Bar | Work Time (`9h 0m 0s` total shift span, not break-subtracted `8h 20m`) | Total Breaks (`2`) | Total Break Time (`40m`) | Actions (`Regularize`, `Audit`).
   - Timeline bar renders proportional segments (`[19:00–21:00 work]`, `[21:00–21:20 break red]`, `[21:20–00:30 work]`, `[00:30–00:50 break red]`, `[00:50–04:00 work]`), and hovering each segment reveals IST start–end and duration.
-  - Edge cases: Active `IN_PROGRESS` shift computes live elapsed net work & break minutes (not `0m`) up to `now`; shift with 0 breaks renders 100% solid work bar; punch-out while on break extends final red break segment to 100% right edge; `OFFLINE`/`LV`/`WO` rows show muted placeholder without broken bars.
+  - Edge cases: Active `IN_PROGRESS` shift computes live elapsed total shift time & break minutes (`ON_BREAK` does not freeze `Work Time`) up to `now`; shift with 0 breaks renders 100% solid work bar; punch-out while on break extends final red break segment to 100% right edge; `OFFLINE`/`LV`/`WO` rows show `0s` + muted placeholder without broken bars.
 
 #### `TS-ADM-TL-002`: Admin Employee Calendar Modal & `DayDetailModal` Timeline
 - **Given:** Admin clicks an employee's alias in `/admin/attendance`.
@@ -576,6 +583,29 @@ All API endpoints and form validations must return standardized JSON error envel
 - **Given:** A user holds `leave:approve` in `role_permissions` and signs in, then Admin revokes `leave:approve` in CRM `role_permissions`.
 - **When:** The user makes an immediate API call (`POST /api/admin/leaves/[id]/approve`) without signing out/in.
 - **Then:** Backend immediately enforces the live DB check and returns `403 AUTH_FORBIDDEN`. If the user connects from an unauthorized IP (without `settings:ip-restrictions`), IP enforcement still rejects first with `403 IP_RESTRICTED` even when they hold HRM admin permissions.
+
+---
+
+### 2.17 Total-Time UI Alignment & One-Time Backfill Migration (`TS-TOT-UI`, `TS-MIG-BACKFILL`)
+
+#### `TS-TOT-UI-001`: Consistent Total Shift Time Across All Admin & Employee UI Views
+- **Given:** Attendance records exist with breaks (`grossMinutes = 540` / `9h 0m`, `totalBreakMinutes = 45`, `netWorkMinutes = 495` / `8h 15m`), active `ON_BREAK` shifts, `ANOMALY_STALE` rows (`grossMinutes = 900`), and monthly summary totals (`totalGrossMinutes = 540`, `totalNetMinutes = 500`).
+- **When / Then:**
+  - `LiveRosterTable` (`/admin/attendance`): Column header remains strictly **`Work Time`**, and displays `9h 0m 0s` (total shift time) rather than `8h 15m 0s`.
+  - `AdminDashboard` (`/dashboard`): `Present Today` → **`Shift Time`** uses total elapsed span (falling back to `grossMinutes` for `ANOMALY_STALE`) without subtracting completed or active breaks.
+  - `AttendanceCalendar`: Monthly KPI shows **`Total Work Hours`** = `9.0h` (`totalGrossMinutes`), and worked day cells display `(day.grossMinutes / 60).toFixed(1)h`.
+  - `PunchCard` & `DayDetailModal`: Summary bars/cards display total shift duration (`9h 0m 0s`) without break subtraction alongside `Total Breaks`.
+
+#### `TS-MIG-BACKFILL-001`: One-Time Prisma SQL Backfill Migration & Isolation Guard
+- **Given:** `hrm_attendance_records` contains legacy rows:
+  1. Completed non-regularized row with `grossMinutes = 470`, `netWorkMinutes = 430`, `status = 'HD'`
+  2. Completed **regularized** (`isRegularized = true`) row with `grossMinutes = 320`, `netWorkMinutes = 280`, `status = 'A'`
+  3. Completed row already matching (`grossMinutes = 500`, `status = 'P'`) and short row (`grossMinutes = 240`, `status = 'A'`)
+  4. Protected non-completed/synthetic rows: `IN_PROGRESS` (`lastPunchOut = null`, `grossMinutes = 0`), `ANOMALY_STALE` (`lastPunchOut = null`), `LV`, and `WO`
+- **When:** Prisma migration `migration.sql` runs and `verifyAllHrmMigrations()` executes.
+- **Then:**
+  - Row (1) upgrades `HD` → `P`; Row (2) (`isRegularized = true`, NOT skipped) upgrades `A` → `HD`; Row (3) stays unchanged; all Row (4) records (`IN_PROGRESS`, `ANOMALY_STALE`, `LV`, `WO`) remain untouched.
+  - `npm run db:verify-migrations` passes strictly `hrm_*`-scoped DML rules with 0 violations.
 
 
 

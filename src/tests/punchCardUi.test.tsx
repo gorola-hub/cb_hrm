@@ -124,6 +124,10 @@ describe('PunchCard API Response State Sync', () => {
       expect(screen.getByText('Shift Sealed')).toBeInTheDocument();
       expect(screen.getByText('21:41')).toBeInTheDocument();
       expect(screen.getByText('23:20')).toBeInTheDocument();
+      // Total Work Time displays gross total span (1h 39m 0s), not break-subtracted 1h 29m 0s
+      expect(screen.getByText(/Total Work Time:/i)).toBeInTheDocument();
+      expect(screen.getAllByText('1h 39m 0s').length).toBeGreaterThanOrEqual(2);
+      expect(screen.queryByText('1h 29m 0s')).toBeNull();
     });
   });
 

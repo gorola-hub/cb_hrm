@@ -108,23 +108,20 @@ function computeBreakMetrics(entry: RosterEntryItem, nowMs: number) {
 
 function computeWorkSeconds(
   entry: RosterEntryItem,
-  totalBreakSeconds: number,
   nowMs: number
 ): number {
   const att = entry.attendance;
   if (!att || att.status === 'LV' || att.status === 'WO') return 0;
 
   if (att.status === 'IN_PROGRESS' && att.firstPunchIn) {
-    const grossSeconds = computeSpanSeconds(att.firstPunchIn, null, att.grossMinutes, nowMs);
-    return Math.max(0, grossSeconds - totalBreakSeconds);
+    return computeSpanSeconds(att.firstPunchIn, null, att.grossMinutes, nowMs);
   }
 
   if (att.firstPunchIn && att.lastPunchOut && !att.isRegularized) {
-    const grossSeconds = computeSpanSeconds(att.firstPunchIn, att.lastPunchOut, att.grossMinutes);
-    return Math.max(0, grossSeconds - totalBreakSeconds);
+    return computeSpanSeconds(att.firstPunchIn, att.lastPunchOut, att.grossMinutes);
   }
 
-  return Math.max(0, Math.round((att.netWorkMinutes ?? 0) * 60));
+  return Math.max(0, Math.round((att.grossMinutes ?? 0) * 60));
 }
 
 export function LiveRosterTable() {
@@ -507,7 +504,7 @@ export function LiveRosterTable() {
                   const displayAlias = entry.user.alias || entry.user.name;
                   const badge = getLiveBadge(entry);
                   const { breakCount, totalBreakSeconds } = computeBreakMetrics(entry, nowMs);
-                  const workSeconds = computeWorkSeconds(entry, totalBreakSeconds, nowMs);
+                  const workSeconds = computeWorkSeconds(entry, nowMs);
                   const shiftInfo = entry.assignedShift
                     ? {
                         startTime: entry.assignedShift.startTime,

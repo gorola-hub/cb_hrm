@@ -34,7 +34,7 @@ This document serves as the authoritative metadata repository, business rules di
 ### Three-Layer Architecture
 All application code is strictly partitioned into three layers:
 1. **Repository Layer (`src/repository/`):** Pure Prisma database interactions. Handles atomic queries, transactions, and composite relational fetching. No HTTP logic or business calculations.
-2. **Service Layer (`src/service/`):** Pure business logic (e.g., IST shift date calculation, net working hours evaluation, grace period calculation, leave deduction, SSO token generation). No direct HTTP request/response dependencies.
+2. **Service Layer (`src/service/`):** Pure business logic (e.g., IST shift date calculation, total shift hours & break calculation, grace period calculation, leave deduction, SSO token generation). No direct HTTP request/response dependencies.
 3. **Controller / Route Handler Layer (`src/app/api/`):** HTTP request parsing, Zod schema validation, session validation, service delegation, error status formatting, and JSON responses.
 
 ---
@@ -86,18 +86,20 @@ Capital Bridge operations run night shifts aligned with US freight brokerage tra
 
 ### 3.2 Working Hours & Attendance Status Rules
 
-#### Rule BR-ATT-001: Net Working Time Formula
+#### Rule BR-ATT-001: Shift Duration Formulas
+$$\text{Total Shift Minutes (Gross)} = \text{lastPunchOut} - \text{firstPunchIn}$$
 $$\text{Net Work Minutes} = (\text{lastPunchOut} - \text{firstPunchIn}) - \text{Total Break Minutes}$$
+*(Note: `grossMinutes`, `totalBreakMinutes`, and `netWorkMinutes` are all persisted on `hrm_attendance_records`; effective Decision 20, status evaluation and `Work Time` / `Shift Time` displays use **Total Shift Minutes (`grossMinutes`)**.)*
 
 #### Rule BR-ATT-002: Status Evaluation Matrix
-Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
+Upon shift completion (`PUNCH_OUT`), the record's final status is calculated from **Total Shift Minutes (`grossMinutes`)**:
 
 | Condition | Status Code | Label | UI Badge Color | Description |
 |---|:---:|---|---|---|
 | Shift active / punch-out pending | `IN_PROGRESS` | In Progress | Blue / Animated Pulse | Active live work shift |
-| $\text{Net Work} \ge 450\text{ mins}$ ($\ge 7.5\text{ hrs}$) | `P` | Present (Full Day) | Emerald Green | Completed full shift |
-| $300 \le \text{Net Work} < 450\text{ mins}$ ($5.0\text{–}7.5\text{ hrs}$) | `HD` | Half Day | Amber / Orange | Completed partial shift |
-| $\text{Net Work} < 300\text{ mins}$ ($< 5.0\text{ hrs}$) | `A` | Absent | Rose / Red | Insufficient hours worked |
+| $\text{Total Shift Time} \ge 450\text{ mins}$ ($\ge 7.5\text{ hrs}$) | `P` | Present (Full Day) | Emerald Green | Completed full shift |
+| $300 \le \text{Total Shift Time} < 450\text{ mins}$ ($5.0\text{–}7.5\text{ hrs}$) | `HD` | Half Day | Amber / Orange | Completed partial shift |
+| $\text{Total Shift Time} < 300\text{ mins}$ ($< 5.0\text{ hrs}$) | `A` | Absent | Rose / Red | Insufficient shift hours |
 | Approved leave record covers `workDate` | `LV` | Approved Leave | Indigo Blue | Excused planned absence |
 | Saturday or Sunday without scheduled punch | `WO` | Week Off | Muted Slate | Standard company weekend |
 | Shift active $> (\text{shiftEnd} + 3\text{h})$ without punch-out | `ANOMALY_STALE` | Stale Shift | Rose / Alert | Flagged for Regularization (`BR-IST-004`, `12h` fallback if unshifted) |
@@ -143,7 +145,7 @@ Upon shift completion (`PUNCH_OUT`), the record's final status is calculated:
 #### Rule BR-REG-001: Admin & HR Regularization Audit Trail (Read-Only Ledger)
 - An authorized reviewer (`attendance:edit`) can manually edit an attendance record (punch times, status, and individual `BreakRecord` intervals) directly from `/admin/attendance`, from the Admin Employee Calendar `DayDetailModal`, or by approving an employee request on `/admin/regularizations`.
 - Every change requires a non-empty `reason` string, is gated on backend `requirePermission('attendance:edit')`, and blocks non-`ADMIN` actors from self-regularizing or self-approving/rejecting.
-- When individual break intervals (`breaks`) are submitted, `hrm_break_records` are synced atomically inside `prisma.$transaction`, recalculating `totalBreakMinutes`, `netWorkMinutes`, and status (preserving `IN_PROGRESS` when `lastPunchOut` stays `null`).
+- When individual break intervals (`breaks`) are submitted, `hrm_break_records` are synced atomically inside `prisma.$transaction`, recalculating `totalBreakMinutes`, `netWorkMinutes`, and status from `grossMinutes` (preserving `IN_PROGRESS` when `lastPunchOut` stays `null`).
 - Immutable append-only `AttendanceAuditLog` (`hrm_attendance_audit_logs`) rows are written **one row per actually changed field** inside the same transaction (using minute-precision timestamp matching and omitting derived `Total Break Minutes` when break intervals changed), recording:
   - `actorId` + `changedByRole` (who made the change — exact actor `users.id` + role snapshot, Admin today, HR or permitted roles later)
   - `employeeId`, optional `attendanceRecordId` (nullable for absent-day rejections and leave/balance logs), and `workDate`
@@ -219,7 +221,7 @@ Permissions are stored in the shared CRM `permissions` / `role_permissions` tabl
 - **FR-ATT-002:** An employee can punch in if they do not have an active shift in progress.
 - **FR-ATT-003:** Punch-in locks the `workDate` to the current IST calendar date.
 - **FR-ATT-004:** If punch-in occurs $> 15$ minutes past assigned shift start, the record must be marked `isLate = true`.
-- **FR-ATT-005:** Punch-out calculates net working minutes and assigns status `P`, `HD`, or `A` according to Rule BR-ATT-002.
+- **FR-ATT-005:** Punch-out calculates total shift (`grossMinutes`), break (`totalBreakMinutes`), and net (`netWorkMinutes`) durations and assigns status `P`, `HD`, or `A` from total shift minutes (`grossMinutes`) according to Rule BR-ATT-002.
 - **FR-ATT-006:** Personal attendance history must render on a monthly calendar grid with daily detail cards containing an interactive work/break timeline bar and itemized break audit trail.
 - **FR-ATT-007:** Calendar day cells must display IST punch-in and punch-out times (`HH:mm - HH:mm`), show `<firstPunchIn> - --:--` for `ANOMALY_STALE`, and `--:--` for Absent (`A`).
 - **FR-ATT-008:** Personal attendance API routes and `/dashboard` punch/calendar UI must block `ADMIN` and `OWNER` roles (`403 ATT_ROLE_NOT_ELIGIBLE`).
@@ -237,8 +239,8 @@ Permissions are stored in the shared CRM `permissions` / `role_permissions` tabl
 - **FR-LV-004:** Rejecting a leave records the admin's decision and keeps the employee informed.
 
 ### Admin Command Center, Dashboard & Regularization
-- **FR-ADM-001:** Permissioned operators see `/dashboard` displaying the 6 KPI cards (*Working* [`liveState === 'WORKING'` strictly, excluding breaks & punched-out], *On Break*, *Late Today*, *On Leave*, *Present Today* [all real punch-ins: `IN_PROGRESS` + `P` + `HD` + `ANOMALY_STALE`], *Absent*), an Attendance Donut Chart (center = total active employees; slices = Present [`IN_PROGRESS` + `P` + `HD` + `ANOMALY_STALE`], On Leave [`LV`], Absent [`OFFLINE` + `A`]), a *Currently Working* live card (`WORKING` only), a *Currently on Breaks* live-timer card, a symmetric side-by-side Row 3 featuring *Present Today* (`Agent`, `Status`, `Shift Time` with punch-in/out times) alongside *Daily Break Summary* (`Agent`, `Breaks`, `Duration` strictly for employees with `>= 1` break), and max-2 *Pending Leave* / *Pending Regularization* preview cards with `View All` links. Both `/dashboard` and `/admin/attendance` silently auto-refresh every 3 seconds when visible (plus on window `focus`/`visibilitychange`).
-- **FR-ADM-002:** `/admin/attendance` renders a restructured Timeline Roster Table (Alias, Status, proportional Work/Break Timeline with fixed portal hover duration tooltips immune to scroll-container jitter, Total Work Time, Total Breaks, Total Break Time, plus permission-gated `Regularize` and `Audit` actions) and allows selecting any employee to inspect their monthly `AttendanceCalendar` modal.
+- **FR-ADM-001:** Permissioned operators see `/dashboard` displaying the 6 KPI cards (*Working* [`liveState === 'WORKING'` strictly, excluding breaks & punched-out], *On Break*, *Late Today*, *On Leave*, *Present Today* [all real punch-ins: `IN_PROGRESS` + `P` + `HD` + `ANOMALY_STALE`], *Absent*), an Attendance Donut Chart (center = total active employees; slices = Present [`IN_PROGRESS` + `P` + `HD` + `ANOMALY_STALE`], On Leave [`LV`], Absent [`OFFLINE` + `A`]), a *Currently Working* live card (`WORKING` only), a *Currently on Breaks* live-timer card, a symmetric side-by-side Row 3 featuring *Present Today* (`Agent`, `Status`, `Shift Time` = total elapsed/gross shift duration with punch-in/out times) alongside *Daily Break Summary* (`Agent`, `Breaks`, `Duration` strictly for employees with `>= 1` break), and max-2 *Pending Leave* / *Pending Regularization* preview cards with `View All` links. Both `/dashboard` and `/admin/attendance` silently auto-refresh every 3 seconds when visible (plus on window `focus`/`visibilitychange`).
+- **FR-ADM-002:** `/admin/attendance` renders a restructured Timeline Roster Table (Alias, Status, proportional Work/Break Timeline with fixed portal hover duration tooltips immune to scroll-container jitter, **Work Time** displaying total shift time including breaks, Total Breaks, Total Break Time, plus permission-gated `Regularize` and `Audit` actions) and allows selecting any employee to inspect their monthly `AttendanceCalendar` modal.
 - **FR-ADM-003:** Administrators can filter rosters by operational date (with post-midnight active-shift rollover), shift, role (`BROKER` default / `ACCOUNTANT`), and status.
 - **FR-ADM-004:** Administrators can edit any employee's attendance record directly or approve/reject employee-submitted regularization requests on `/admin/regularizations` (with pending-count badge in `Navbar`); every approved change generates an immutable `AttendanceAuditLog` entry.
 - **FR-ADM-005:** Administrators can manage shift definitions and assign employees (`BROKER` / `ACCOUNTANT`) to shifts with effective date ranges (`ADMIN` and `OWNER` excluded).

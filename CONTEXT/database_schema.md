@@ -148,9 +148,9 @@ Core daily attendance record capturing punch events, hours worked, and status st
 | `workDate` | String | Non-null | Format `"YYYY-MM-DD"`. Locked permanently to IST date of first punch-in. |
 | `firstPunchIn` | DateTime | Non-null | UTC timestamp of shift start (rendered in IST) |
 | `lastPunchOut` | DateTime | Nullable | UTC timestamp of shift completion (null while in progress) |
-| `grossMinutes` | Integer | Non-null, Default: `0` | Total duration between `firstPunchIn` and `lastPunchOut` |
+| `grossMinutes` | Integer | Non-null, Default: `0` | Total shift duration between `firstPunchIn` and `lastPunchOut` (used for `P` / `HD` / `A` evaluation under `BR-ATT-002` and `Work Time` / `Shift Time` displays) |
 | `totalBreakMinutes`| Integer | Non-null, Default: `0` | Cumulative minutes of all completed breaks |
-| `netWorkMinutes` | Integer | Non-null, Default: `0` | `grossMinutes - totalBreakMinutes` |
+| `netWorkMinutes` | Integer | Non-null, Default: `0` | `grossMinutes - totalBreakMinutes` (retained for break-deducted reporting) |
 | `isLate` | Boolean | Non-null, Default: `false` | True if punched in $> 15$ mins after shift start |
 | `lateMinutes` | Integer | Non-null, Default: `0` | Minutes late beyond scheduled shift start |
 | `status` | Enum (`AttendanceStatus`)| Non-null, Default: `IN_PROGRESS` | `IN_PROGRESS`, `P` (Present), `HD` (Half Day), `A` (Absent), `WO` (Week Off), `LV` (Leave), `ANOMALY_STALE` (Stale > shift end + 3h, 12h fallback if unshifted) |

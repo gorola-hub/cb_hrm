@@ -184,9 +184,9 @@ enum ShiftCode {
 
 enum AttendanceStatus {
   IN_PROGRESS   // Active shift, punch-out pending
-  P             // Present (> 7.5 hrs net work)
-  HD            // Half Day (5.0 to 7.5 hrs net work)
-  A             // Absent (< 5.0 hrs net work or missed shift)
+  P             // Present (>= 7.5 hrs total shift time)
+  HD            // Half Day (5.0 to 7.5 hrs total shift time)
+  A             // Absent (< 5.0 hrs total shift time or missed shift)
   WO            // Week Off (Saturday / Sunday)
   LV            // Approved Leave
   ANOMALY_STALE // Forgotten punch-out (> shiftEnd + 3h, 12h fallback if unshifted)
@@ -374,10 +374,10 @@ Permissions are registered in the shared CRM `permissions` / `role_permissions` 
    - Early Arrival Grace: Employees can punch in up to 120 minutes prior to scheduled start with 0 penalty.
    - Late Threshold: Punch-in > 15 minutes after shift start marks the record with the 'L' flag.
 3. Daily Status Calculation Logic on Punch Out:
-   - netWorkMinutes = (lastPunchOut - firstPunchIn) - totalBreakMinutes
-   - >= 7.5 hours (450 mins) -> P (Present)
-   - 5.0 to 7.5 hours (300-449 mins) -> HD (Half Day)
-   - < 5.0 hours (< 300 mins) -> A (Absent)
+   - grossMinutes = lastPunchOut - firstPunchIn (Total Shift Time; netWorkMinutes = grossMinutes - totalBreakMinutes is stored for break reporting)
+   - >= 7.5 hours total (450 mins) -> P (Present)
+   - 5.0 to 7.5 hours total (300-449 mins) -> HD (Half Day)
+   - < 5.0 hours total (< 300 mins) -> A (Absent)
    - Saturday / Sunday without shift -> WO (Week Off)
    - Approved Leave -> LV (On Leave)
 

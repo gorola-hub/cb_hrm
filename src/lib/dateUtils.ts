@@ -327,17 +327,17 @@ export function evaluateShiftTimeliness(
 }
 
 /**
- * Evaluates net working minutes on punch-out.
- * Rule BR-ATT-002:
- * Net >= 450 mins (7.5 hrs) -> P (Present)
- * 300 <= Net < 450 mins (5.0 - 7.5 hrs) -> HD (Half Day)
- * Net < 300 mins (< 5.0 hrs) -> A (Absent)
+ * Evaluates total shift minutes (working + breaks) on punch-out.
+ * Rule BR-ATT-002 (Decision 20):
+ * Total >= 450 mins (7.5 hrs) -> P (Present)
+ * 300 <= Total < 450 mins (5.0 - 7.5 hrs) -> HD (Half Day)
+ * Total < 300 mins (< 5.0 hrs) -> A (Absent)
  */
-export function evaluateAttendanceStatus(netWorkMinutes: number): 'P' | 'HD' | 'A' {
-  if (netWorkMinutes >= 450) {
+export function evaluateAttendanceStatus(totalShiftMinutes: number): 'P' | 'HD' | 'A' {
+  if (totalShiftMinutes >= 450) {
     return 'P';
   }
-  if (netWorkMinutes >= 300) {
+  if (totalShiftMinutes >= 300) {
     return 'HD';
   }
   return 'A';

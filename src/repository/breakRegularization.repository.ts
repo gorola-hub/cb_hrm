@@ -286,7 +286,7 @@ export async function approveBreakRegularizationInTransaction(params: {
 
     let newStatus: AttendanceStatus = beforeAtt.status;
     if (hasPunchOut && (beforeAtt.status === 'P' || beforeAtt.status === 'HD' || beforeAtt.status === 'A')) {
-      newStatus = evaluateAttendanceStatus(newNetWorkMinutes);
+      newStatus = evaluateAttendanceStatus(beforeAtt.grossMinutes);
     }
 
     const updatedAtt = await tx.attendanceRecord.update({

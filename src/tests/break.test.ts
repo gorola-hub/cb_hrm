@@ -165,6 +165,22 @@ describe('Unlimited Break Engine & State Machine (TS-BRK)', () => {
       where: { attendanceRecord: { userId: testUserId } },
     });
     expect(closedBreak?.durationMinutes).toBe(45);
+
+    // Also verify auto-closing a 70m break on a 480m total shift (net 410 < 450, gross 480 >= 450) still yields P
+    await prisma.breakRecord.deleteMany({ where: { attendanceRecord: { userId: testUserId } } });
+    await prisma.attendanceRecord.deleteMany({ where: { userId: testUserId } });
+
+    const shift2In = new Date('2026-11-25T13:30:00.000Z');
+    await punchIn(testUserId, shift2In);
+    await startBreak(testUserId, new Date('2026-11-25T20:20:00.000Z'));
+    const out2 = await punchOut(testUserId, new Date('2026-11-25T21:30:00.000Z')); // 480 gross, 70 break, 410 net
+    expect(out2.success).toBe(true);
+    if (out2.success) {
+      expect(out2.record.grossMinutes).toBe(480);
+      expect(out2.record.totalBreakMinutes).toBe(70);
+      expect(out2.record.netWorkMinutes).toBe(410);
+      expect(out2.record.status).toBe('P');
+    }
   });
 });
 

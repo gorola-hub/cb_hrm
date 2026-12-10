@@ -25,6 +25,9 @@ All phase execution adheres to the **TDD Phase Format** specified in [TDD_INSTRU
 | **Phase 10** | Production Deployment (Railway) & CI/CD Pipeline | **[x] COMPLETED** | `.github/workflows/deploy-railway.yml`, `scripts/bootstrap-ci-crm-tables.mjs`, `README.md`, `CONTEXT/deployment_guide.md`, `src/app/api/health/route.ts`, `src/app/api/auth/slo/route.ts` |
 | **Phase 11** | Admin Analytics Dashboard, Attendance Timeline, Dynamic Stale (`shiftEnd + 3h`), Operational Rollover & Regularization Requests | **[x] COMPLETED** | `prisma/schema.prisma`, `prisma/migrations/`, `scripts/verify-hrm-migrations.mjs`, `src/lib/`, `src/repository/`, `src/service/`, `src/app/api/`, `src/components/admin/`, `src/components/attendance/`, `src/components/layout/Navbar.tsx`, `src/app/(portal)/dashboard/page.tsx`, `src/app/(admin)/admin/regularizations/page.tsx` |
 | **Phase 12** | CRM-Synced IP Restriction Enforcement, Admin Calendar Regularization, Separate Break Regularization & Field-Level Audit Ledger | **[x] COMPLETED** | `prisma/schema.prisma`, `prisma/migrations/`, `src/lib/ipUtils.ts`, `src/middleware.ts`, `src/app/ip-blocked/page.tsx`, `src/repository/breakRegularization.repository.ts`, `src/service/breakRegularization.service.ts`, `src/app/api/break-regularizations/`, `src/app/api/admin/break-regularizations/`, `src/app/api/admin/audit-logs/`, `src/components/admin/AdminBreakRegularizationTable.tsx`, `src/components/admin/AdminAuditLogTable.tsx`, `src/app/(admin)/admin/regularizations/page.tsx` |
+| **Phase 13** | Leave Audit Ledger Pipeline, `actorId` Column Rename & CRM-Synced HRM RBAC Enforcement | **[x] COMPLETED** | `prisma/schema.prisma`, `prisma/migrations/`, `src/service/permission.service.ts`, `src/lib/apiHelpers.ts`, `src/repository/leave.repository.ts`, `src/service/leaveBalance.service.ts`, `src/app/api/users/me/permissions/route.ts`, `src/app/(admin)/admin/leaves/page.tsx`, `src/components/layout/Navbar.tsx` |
+| **Phase 14** | Admin Dashboard Live Working/Present Metrics, Symmetric Tables, 3s Polling, Navbar Hamburger & Timeline Portal Tooltips | **[x] COMPLETED** | `src/service/adminAttendance.service.ts`, `src/components/admin/AdminDashboard.tsx`, `src/components/admin/LiveRosterTable.tsx`, `src/components/layout/Navbar.tsx`, `src/components/attendance/ShiftTimelineBar.tsx` |
+| **Phase 15** | Total Shift Time (`grossMinutes`) Status Evaluation, Total-Time UI Alignment & One-Time Backfill Migration | **[x] COMPLETED** | `src/lib/dateUtils.ts`, `src/service/attendance.service.ts`, `src/service/adminAttendance.service.ts`, `src/repository/breakRegularization.repository.ts`, `src/components/admin/LiveRosterTable.tsx`, `src/components/admin/AdminDashboard.tsx`, `src/components/attendance/`, `prisma/migrations/20261211035000_backfill_status_from_gross_minutes/`, `src/tests/` |
 
 ---
 
@@ -1353,3 +1356,65 @@ Developer pushes to `main` $\rightarrow$ GitHub Actions spins up clean PostgreSQ
     - Replaced inline `bottom-full` + `space-y-1` tooltip and native `title` attribute with a `document.body` `createPortal` tooltip (`position: fixed`, viewport-edge flip, `hoveredSegId` state), eliminating scroll-container overflow/row reflow and 1s-tick hover flicker inside `LiveRosterTable`.
   - **Docs & Verification:** Synchronized `CONTEXT/project_data.md`, `CONTEXT/CLIENT_OPERATIONAL_GUIDE.md`, `CONTEXT/test_scenarios.md`, `CONTEXT/decision_log.md`, and `CONTEXT/current_state.md`; verified with `src/tests/adminAttendance.test.ts`, `src/tests/adminDashboardUi.test.tsx`, `src/tests/attendanceCalendarUi.test.tsx`, and full `npm run ci:quality`.
 - **Not changed / deferred:** No database migrations were required (`cb_hrm` stays at 6 strictly `hrm_*`-scoped migrations).
+
+---
+
+## 20. Phase 15: Total Shift Time (`grossMinutes`) Status Evaluation, Total-Time UI Alignment & One-Time Backfill Migration (TDD — Decision 20)
+
+#### Root Cause
+Attendance status calculation (`P` $\ge 450\text{m}$, `HD` $\ge 300\text{m}$, `A` $< 300\text{m}$) and UI work-duration displays previously deducted break minutes (`netWorkMinutes`) instead of using **total shift time (`grossMinutes` = working + breaks)**. Policy requires evaluating all statuses and displaying Work Time / Shift Time across both Admin and Employee UIs using total shift time (while retaining the `/admin/attendance` header **`Work Time`** and existing `netWorkMinutes` DB column), plus recalculating existing completed DB rows cleanly once via Prisma migration.
+
+#### Target Files
+- **Backend Calculation:**
+  - `src/lib/dateUtils.ts` — Update `evaluateAttendanceStatus(totalShiftMinutes)` doc/parameter to reflect total shift minutes (`grossMinutes`) with identical thresholds (`>= 450` → `'P'`, `>= 300` → `'HD'`, `< 300` → `'A'`).
+  - `src/service/attendance.service.ts` — Pass `grossMinutes` to `evaluateAttendanceStatus()` in both `punchOut()` paths (open-break auto-close & standard punch-out) while continuing to store `grossMinutes`, `totalBreakMinutes`, and `netWorkMinutes`.
+  - `src/service/adminAttendance.service.ts` — Pass `grossMinutes` to `evaluateAttendanceStatus()` in `prepareRegularizationTx()`, and include `grossMinutes` in `presentTodayEntries` for `AdminDashboard`.
+  - `src/repository/breakRegularization.repository.ts` — In `approveBreakRegularizationInTransaction()`, continue updating `totalBreakMinutes` & `newNetWorkMinutes`, and evaluate `newStatus` strictly from `beforeAtt.grossMinutes` (when `hasPunchOut` and `status` in `['P', 'HD', 'A']`).
+- **Frontend Total-Time UI Views:**
+  - `src/components/admin/LiveRosterTable.tsx` — Keep `Work Time` table header intact; update `computeWorkSeconds()` to return total span seconds (`grossSeconds` / `att.grossMinutes * 60`, keeping `0` for `LV`/`WO`, without subtracting breaks).
+  - `src/components/admin/AdminDashboard.tsx` — Update `computePresentShiftSeconds()` to return total shift span (`grossSecs` for live/closed, `grossMinutes` fallback for `ANOMALY_STALE`) instead of subtracting breaks.
+  - `src/components/attendance/AttendanceCalendar.tsx` — Switch summary card to `Total Work Hours` using `calendarData.summary.totalGrossMinutes` and day-cell duration badge to `(day.grossMinutes / 60).toFixed(1)h`.
+  - `src/components/attendance/PunchCard.tsx` — Display total shift time in the bottom summary bar (`Work Time:` = gross span without subtracting breaks).
+  - `src/components/attendance/DayDetailModal.tsx` — Update third metric card to display total `Work Time` (`grossSeconds` / `grossMinutes`) without break subtraction alongside `Gross Duration` and `Total Breaks`.
+- **One-Time SQL Backfill Migration:**
+  - `prisma/migrations/<timestamp>_backfill_status_from_gross_minutes/migration.sql` — Strictly `hrm_*`-scoped `UPDATE "hrm_attendance_records"` recalculating `"status"` from `"grossMinutes"` where `"status" IN ('P', 'HD', 'A') AND "lastPunchOut" IS NOT NULL` (including all `isRegularized = true` rows; excluding `IN_PROGRESS`, `LV`, `WO`, `ANOMALY_STALE`).
+- **Affected & New Test Suites (Must Update Existing Break-Deducted Assertions + Add New Edge Cases):**
+  - `src/tests/attendance.test.ts` — Update `TS-CALC-001..003` + add boundary & break-heavy edge cases (`gross = 470, break = 40 -> P`, `gross = 450 -> P`, `gross = 449 -> HD`, `gross = 320, break = 40 -> HD`, `gross = 300 -> HD`, `gross = 299 -> A`).
+  - `src/tests/break.test.ts` — Assert `punchOut` evaluates status using `grossMinutes` even when cumulative breaks bring `netWorkMinutes` below threshold (`TS-CALC-001/002`), while `totalBreakMinutes` & `netWorkMinutes` remain accurate.
+  - `src/tests/regularization.test.ts`, `src/tests/adminAttendance.test.ts`, `src/tests/breakRegularization.test.ts` — Assert `TS-CALC-004` (direct/request attendance regularization evaluates from `grossMinutes`; break regularization does not downgrade `P -> HD` when `grossMinutes >= 450` and `net < 450`), plus `getAdminDashboardData()` `presentTodayEntries` exposes `grossMinutes`.
+  - `src/tests/adminAttendanceUi.test.tsx`, `src/tests/adminDashboardUi.test.tsx`, `src/tests/attendanceCalendarUi.test.tsx`, `src/tests/punchCardUi.test.tsx` — Update existing assertions & add `TS-TOT-UI-001` tests covering total shift time rendering across `LiveRosterTable` (`Work Time` heading + gross value including live `ON_BREAK`), `AdminDashboard` (`Shift Time` without break subtraction + `ANOMALY_STALE` `grossMinutes` fallback), `AttendanceCalendar` (`totalGrossMinutes` + cell hours pill), `PunchCard`, and `DayDetailModal`.
+  - `src/tests/verifyMigrations.test.ts` & DB migration backfill test (`src/tests/backfillGrossStatus.test.ts`) — Verify `TS-MIG-BACKFILL-001`: `validateHrmMigrationSql()` passes the new migration and running the SQL backfill against test DB rows upgrades `HD -> P` / `A -> HD` (including `isRegularized = true` rows) while leaving `IN_PROGRESS`, `ANOMALY_STALE`, `LV`, and `WO` untouched.
+
+#### Phase 15 TDD Checklist
+- [x] **Step 15.1 (RED — Backend Status & Migration Backfill Tests):**
+  - Update `src/tests/attendance.test.ts`, `src/tests/break.test.ts`, `src/tests/adminAttendance.test.ts`, `src/tests/breakRegularization.test.ts` with `TS-CALC-001..004` total-time & boundary assertions, and add `src/tests/backfillGrossStatus.test.ts` (`TS-MIG-BACKFILL-001`).
+  - Run `vitest run src/tests/attendance.test.ts src/tests/break.test.ts src/tests/adminAttendance.test.ts src/tests/breakRegularization.test.ts src/tests/backfillGrossStatus.test.ts` → Confirmed RED (`5 failed files`, `7 failed tests`).
+- [x] **Step 15.2 (GREEN — Backend Logic & Prisma SQL Backfill Migration):**
+  - Update `evaluateAttendanceStatus()` in `src/lib/dateUtils.ts`, both `punchOut()` paths in `src/service/attendance.service.ts`, `prepareRegularizationTx()` + `presentTodayEntries` in `src/service/adminAttendance.service.ts`, and `approveBreakRegularizationInTransaction()` in `src/repository/breakRegularization.repository.ts`.
+  - Create `prisma/migrations/20261211035000_backfill_status_from_gross_minutes/migration.sql` and verify `npm run db:verify-migrations` (7 HRM migration files) + migration deployment on `cb_hrm_test`.
+  - Re-run targeted backend + migration tests (`6 passed files`, `37 passed tests`) → Confirmed GREEN.
+- [x] **Step 15.3 (RED — Frontend Total-Time UI Tests):**
+  - Update/extend `src/tests/adminAttendanceUi.test.tsx`, `src/tests/adminDashboardUi.test.tsx`, `src/tests/attendanceCalendarUi.test.tsx`, `src/tests/punchCardUi.test.tsx` asserting `TS-TOT-UI-001`.
+  - Run `vitest run src/tests/adminAttendanceUi.test.tsx src/tests/adminDashboardUi.test.tsx src/tests/attendanceCalendarUi.test.tsx src/tests/punchCardUi.test.tsx` → Confirmed RED (`4 failed files`, `5 failed tests`).
+- [x] **Step 15.4 (GREEN — Frontend Total-Time Alignment):**
+  - Update `LiveRosterTable.tsx` (`Work Time` header preserved), `AdminDashboard.tsx`, `AttendanceCalendar.tsx`, `PunchCard.tsx`, and `DayDetailModal.tsx` to render total shift time.
+  - Re-run targeted UI tests (`4 passed files`, `13 passed tests`) → Confirmed GREEN.
+- [x] **Step 15.5 (Full Regression, Quality Gate & Session Note):**
+  - Run `db:verify-migrations`, `typecheck`, `lint`, `build`, and `npm run test:run` (`49/49` files, `237/237` tests passed, `0` errors).
+  - Mark Phase 15 complete in `CONTEXT/current_state.md` and add Session Note at the end.
+
+---
+
+## 21. Session Note (2026-12-11 — Phase 15: Total Shift Time Status Evaluation, UI Alignment & Backfill Migration)
+- **What was completed in this session (strict TDD — Decision 20):**
+  - **Documentation & Planning Sync:** Added Decision 20 (`CONTEXT/decision_log.md`), updated `BR-ATT-001`/`BR-ATT-002` and UI/ops guides (`CONTEXT/project_data.md`, `CONTEXT/TECHNICAL_ARCHITECTURE.md`, `CONTEXT/CLIENT_OPERATIONAL_GUIDE.md`, `CONTEXT/database_schema.md`), updated `TS-CALC-001..004`/`TS-ADM-DASH-001`/`TS-ADM-TL-001` and added `TS-TOT-UI-001` + `TS-MIG-BACKFILL-001` (`CONTEXT/test_scenarios.md`), and planned/executed Phase 15 (`CONTEXT/current_state.md`).
+  - **Backend Total Shift Time Evaluation (`grossMinutes`):**
+    - Updated `evaluateAttendanceStatus(totalShiftMinutes)` in `src/lib/dateUtils.ts` (preserving `>= 450` → `P`, `>= 300` → `HD`, `< 300` → `A`).
+    - Switched both `punchOut()` paths (`src/service/attendance.service.ts`), `prepareRegularizationTx()` + `presentTodayEntries` (`src/service/adminAttendance.service.ts`), and `approveBreakRegularizationInTransaction()` (`src/repository/breakRegularization.repository.ts`) to evaluate status on `grossMinutes` while still computing and persisting `totalBreakMinutes` and `netWorkMinutes`.
+  - **One-Time Prisma SQL Backfill Migration:**
+    - Added `prisma/migrations/20261211035000_backfill_status_from_gross_minutes/migration.sql` (strictly `hrm_*`-scoped `UPDATE "hrm_attendance_records"` for `"status" IN ('P', 'HD', 'A') AND "lastPunchOut" IS NOT NULL`, including `isRegularized = true` rows, leaving `IN_PROGRESS`, `ANOMALY_STALE`, `LV`, and `WO` untouched) so it executes automatically once via Railway's `npx prisma migrate deploy` with zero Start Command changes.
+  - **Total-Time UI Alignment:**
+    - `/admin/attendance` (`src/components/admin/LiveRosterTable.tsx`): Kept **`Work Time`** heading intact and updated `computeWorkSeconds()` to display total shift time (`grossSeconds` / `grossMinutes`).
+    - `/dashboard` (`src/components/admin/AdminDashboard.tsx`): Updated `computePresentShiftSeconds()` to display total shift time (with `grossMinutes` fallback on `ANOMALY_STALE`).
+    - Calendar, PunchCard & DayDetailModal (`AttendanceCalendar.tsx`, `PunchCard.tsx`, `DayDetailModal.tsx`): Updated live timers, `Total Work Time` / `Work Time`, `Total Work Hours` (`totalGrossMinutes`), and calendar day cells (`(day.grossMinutes / 60).toFixed(1)h`) to reflect total shift time without deducting breaks.
+  - **Verification:** `npm run db:verify-migrations` (`7` HRM migrations), `npm run typecheck`, `npm run lint`, `npm run build`, and `npm run test:run` (`49/49` test files, `237/237` tests) all passed with 0 errors.

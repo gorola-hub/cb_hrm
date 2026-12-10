@@ -135,21 +135,9 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
       const now = Date.now();
       const punchInMs = new Date(attendance.firstPunchIn).getTime();
 
-      // Calculate total break duration so far (completed breaks + active break if any)
-      let breakDurationMs = 0;
-      if (attendance.breaks && attendance.breaks.length > 0) {
-        for (const b of attendance.breaks) {
-          const bStart = new Date(b.breakStart).getTime();
-          const bEnd = b.breakEnd ? new Date(b.breakEnd).getTime() : now;
-          breakDurationMs += Math.max(0, bEnd - bStart);
-        }
-      }
-
-      // Net working time = (now - punchIn) - breakDuration
+      // Total shift time (working + breaks) = now - punchIn
       const totalElapsedMs = Math.max(0, now - punchInMs);
-      const netWorkingMs = Math.max(0, totalElapsedMs - breakDurationMs);
-
-      setElapsedWork(formatMsToHMS(netWorkingMs));
+      setElapsedWork(formatMsToHMS(totalElapsedMs));
 
       if (state === 'ON_BREAK' && activeBreak?.breakStart) {
         const activeBreakStartMs = new Date(activeBreak.breakStart).getTime();
@@ -385,11 +373,11 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
             </div>
 
             <div className="bg-secondary border border-border rounded-xl p-4">
-              <div className="text-xs text-muted-foreground font-serif">Elapsed Working Time</div>
+              <div className="text-xs text-muted-foreground font-serif">Elapsed Work Time</div>
               <div className="text-xl font-bold font-mono text-emerald-500 dark:text-emerald-400 mt-1 tabular-nums">
                 {elapsedWork}
               </div>
-              <div className="text-xs text-muted-foreground mt-1 font-serif">Excludes break durations</div>
+              <div className="text-xs text-muted-foreground mt-1 font-serif">Includes shift &amp; break time</div>
             </div>
 
             <div className="bg-secondary border border-border rounded-xl p-4">
@@ -458,11 +446,11 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
             </div>
 
             <div className="bg-secondary border border-border rounded-xl p-4">
-              <div className="text-xs text-muted-foreground font-serif">Net Work Recorded So Far</div>
+              <div className="text-xs text-muted-foreground font-serif">Total Shift Time So Far</div>
               <div className="text-xl font-bold font-mono text-foreground mt-1 tabular-nums">
                 {elapsedWork}
               </div>
-              <div className="text-xs text-muted-foreground mt-1 font-serif">Timer paused while on break</div>
+              <div className="text-xs text-muted-foreground mt-1 font-serif">Includes active shift &amp; break time</div>
             </div>
           </div>
 
@@ -569,19 +557,13 @@ export function PunchCard({ onAttendanceUpdated }: PunchCardProps) {
             <div className="flex items-center gap-2">
               <Timer className="w-4 h-4 text-emerald-500 dark:text-emerald-400" />
               <span>
-                Net Working Time:{' '}
+                Total Work Time:{' '}
                 <strong className="text-foreground font-mono">
                   {formatSecondsAsDuration(
-                    Math.max(
-                      0,
-                      computeSpanSeconds(
-                        attendance.firstPunchIn,
-                        attendance.lastPunchOut,
-                        attendance.grossMinutes
-                      ) -
-                        (attendance.breaks?.length
-                          ? sumBreakDurationSeconds(attendance.breaks)
-                          : attendance.totalBreakMinutes * 60)
+                    computeSpanSeconds(
+                      attendance.firstPunchIn,
+                      attendance.lastPunchOut,
+                      attendance.grossMinutes
                     )
                   )}
                 </strong>

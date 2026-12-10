@@ -519,7 +519,7 @@ export async function prepareRegularizationTx(params: {
   if (params.status) {
     finalStatus = params.status;
   } else if (lastPunchOut) {
-    finalStatus = evaluateAttendanceStatus(netWorkMinutes);
+    finalStatus = evaluateAttendanceStatus(grossMinutes);
   } else {
     finalStatus = existing?.status ?? 'A';
   }
@@ -783,6 +783,7 @@ export async function getAdminDashboardSnapshot(
     status: AttendanceStatus;
     firstPunchIn: Date;
     lastPunchOut: Date | null;
+    grossMinutes: number;
     netWorkMinutes: number;
     completedBreakSeconds: number;
     activeBreakStart: Date | null;
@@ -851,6 +852,7 @@ export async function getAdminDashboardSnapshot(
         status: entry.attendance.status,
         firstPunchIn: entry.attendance.firstPunchIn,
         lastPunchOut: entry.attendance.lastPunchOut,
+        grossMinutes: entry.attendance.grossMinutes,
         netWorkMinutes: entry.attendance.netWorkMinutes,
         completedBreakSeconds,
         activeBreakStart: entry.activeBreak?.breakStart ?? null,

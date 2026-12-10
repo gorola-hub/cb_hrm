@@ -236,6 +236,20 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
       expect((auditResult.logs[0].previousValues as Record<string, unknown>).status).toBe('A');
       expect((auditResult.logs[0].newValues as Record<string, unknown>).status).toBe('P');
     }
+
+    // TS-CALC-004: Regularization evaluates status on grossMinutes even when breaks push netWorkMinutes < 450
+    const heavyBreakRes = await regularizeAttendance(adminId, {
+      attendanceRecordId: rec.id,
+      firstPunchIn: '2026-11-24T13:30:00.000Z',
+      lastPunchOut: '2026-11-24T21:20:00.000Z', // 470m gross, 30m break -> 440m net (< 450), still P!
+      reason: 'Verify total shift time status threshold on regularization',
+    });
+    expect(heavyBreakRes.success).toBe(true);
+    if (heavyBreakRes.success) {
+      expect(heavyBreakRes.record.grossMinutes).toBe(470);
+      expect(heavyBreakRes.record.netWorkMinutes).toBe(440);
+      expect(heavyBreakRes.record.status).toBe('P');
+    }
   });
 
   it('TS-REG-002: Rejects regularization with empty or whitespace reason', async () => {
@@ -472,10 +486,12 @@ describe('Admin Attendance Command Center & Regularization (Phase 8)', () => {
     // Currently Working aliases must contain ONLY brokerId
     expect(snap.currentlyWorkingAliases.map((a) => a.userId)).toEqual([brokerId]);
 
-    // Present Today table includes all 3 punched-in records
+    // Present Today table includes all 3 punched-in records and exposes grossMinutes
     expect(snap.presentTodayEntries.map((p) => p.userId).sort()).toEqual(
       [brokerId, broker2Id, accountantId].sort()
     );
+    const closedSnapEntry = snap.presentTodayEntries.find((p) => p.userId === accountantId);
+    expect((closedSnapEntry as { grossMinutes?: number } | undefined)?.grossMinutes).toBeDefined();
 
     // Daily Break Summary includes strictly employees who took >= 1 break (broker2Id only)
     expect(snap.totalBreaksSummary.map((b) => b.userId)).toEqual([broker2Id]);
